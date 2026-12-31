@@ -2,6 +2,9 @@
   "name": "astolfo-bot",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "26"
+  },
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev --dotenv .env.development",

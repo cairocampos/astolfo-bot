@@ -4,7 +4,7 @@ Bot de whatsapp para animar o grupo
 
 ## Desenvolvimento
 
-Use Node.js 22.22.3 ou superior na linha 22, Node.js 24.15.0 ou superior na linha 24, ou Node.js 26 ou superior.
+Use Node.js 26. Com o nvm, `nvm install` lê a versão do `.nvmrc` e a ativa no terminal atual.
 
 ```sh
 npm ci
