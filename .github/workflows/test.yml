@@ -26,5 +26,12 @@ jobs:
         env:
           HUSKY: '0'
 
+      - name: Start PostgreSQL
+        run: |
+          umask 077
+          password=$(openssl rand -hex 24)
+          printf 'POSTGRES_DB=astolfo_bot\nPOSTGRES_USER=astolfo\nPOSTGRES_PASSWORD=%s\n' "$password" > .env.development
+          docker compose up -d --wait
+
       - name: Run Vitest
         run: npm test
