@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { fetch, setup } from '@nuxt/test-utils/e2e'
-import { afterAll, beforeEach, expect, test, vi } from 'vitest'
+import { afterAll, beforeEach, expect, test } from 'vitest'
 import { databasePool } from '../../server/database/pool'
 
 await setup({
@@ -34,17 +34,6 @@ test('uma rota inexistente responde com HTTP 404', async () => {
   const response = await fetch('/endereco-inexistente', { redirect: 'manual' })
 
   expect(response.status).toBe(404)
-})
-
-test('validação temporária do CI detecta uma asserção que não roda', async () => {
-  const response = await fetch('/')
-
-  vi.fn()
-
-  const expectedStatuses: number[] = []
-  expectedStatuses.forEach((status) => {
-    expect(response.status).toBe(status)
-  })
 })
 
 test('o status informa a hora atual e as métricas do PostgreSQL em execução', async () => {
