@@ -1,4 +1,4 @@
-name: ESLint and Prettier
+name: Linting
 
 on: pull_request
 
