@@ -1,0 +1,81 @@
+services:
+  astolfo:
+    build: .
+    env_file:
+      - .env.development
+    environment:
+      DATABASE_URL: ''
+      PGHOST: postgres
+      EVOLUTION_URL: http://evolution-go:8080
+      EVOLUTION_INSTANCE_TOKEN: ${EVOLUTION_INSTANCE_TOKEN:?Configure .env.pilot}
+      WHATSAPP_PILOT_GROUP_JID: ${WHATSAPP_PILOT_GROUP_JID:-}
+      WHATSAPP_BOT_JIDS: ${WHATSAPP_BOT_JIDS:-}
+    ports:
+      - '127.0.0.1:${ASTOLFO_PORT:-3300}:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      evolution-go:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/v1/status').then(r => process.exit(r.ok ? 0 : 1))
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  evolution-go:
+    image: evoapicloud/evolution-go:0.7.3
+    environment:
+      SERVER_PORT: '8080'
+      GLOBAL_API_KEY: ${EVOLUTION_GLOBAL_API_KEY:?Configure .env.pilot}
+      POSTGRES_AUTH_DB: postgresql://evolution:${EVOLUTION_POSTGRES_PASSWORD:?Configure .env.pilot}@evolution-postgres:5432/evogo_auth?sslmode=disable
+      POSTGRES_USERS_DB: postgresql://evolution:${EVOLUTION_POSTGRES_PASSWORD:?Configure .env.pilot}@evolution-postgres:5432/evogo_users?sslmode=disable
+      CONNECT_ON_STARTUP: 'true'
+      EVENT_IGNORE_GROUP: 'false'
+      EVENT_IGNORE_STATUS: 'true'
+      DATABASE_SAVE_MESSAGES: 'false'
+      WEBHOOK_FILES: 'false'
+      LOGTYPE: console
+    ports:
+      - '127.0.0.1:${EVOLUTION_PORT:-4400}:8080'
+    depends_on:
+      evolution-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:8080/server/ok']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  evolution-postgres:
+    image: postgres:19.0
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVOLUTION_POSTGRES_PASSWORD:?Configure .env.pilot}
+      POSTGRES_DB: evogo_users
+    volumes:
+      - evolution_postgres_data:/var/lib/postgresql
+      - ./docker/evolution/init.sql:/docker-entrypoint-initdb.d/01-auth.sql:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'pg_isready',
+          '-h',
+          '127.0.0.1',
+          '-U',
+          'evolution',
+          '-d',
+          'evogo_auth',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  evolution_postgres_data:
