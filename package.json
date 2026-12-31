@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
+    "prepare": "husky",
     "typecheck": "nuxt typecheck"
   },
   "dependencies": {
@@ -20,8 +21,17 @@
   "devDependencies": {
     "@nuxt/eslint": "^1.17.0",
     "eslint": "^10.17.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.1",
     "prettier": "3.10.3",
     "typescript": "~6.0.3",
     "vue-tsc": "^3.4.5"
+  },
+  "lint-staged": {
+    "*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,vue}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "!(*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,vue})": "prettier --write --ignore-unknown"
   }
 }
