@@ -1,15 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { fetch, setup } from '@nuxt/test-utils/e2e'
-import postgres from 'postgres'
 import { afterAll, beforeEach, expect, test } from 'vitest'
-
-const database = postgres({
-  host: process.env.PGHOST ?? '127.0.0.1',
-  database: process.env.POSTGRES_DB,
-  username: process.env.POSTGRES_USER,
-  password: process.env.POSTGRES_PASSWORD,
-  connect_timeout: 3,
-})
+import { databasePool } from '../../server/database/pool'
 
 await setup({
   build: false,
@@ -24,11 +16,11 @@ await setup({
 })
 
 beforeEach(async () => {
-  await database`select 1`
+  await databasePool.query('select 1')
 })
 
 afterAll(async () => {
-  await database.end({ timeout: 3 })
+  await databasePool.end()
 })
 
 test('a Home responde com HTTP 200 e exibe Astolfo Bot', async () => {
@@ -45,12 +37,15 @@ test('uma rota inexistente responde com HTTP 404', async () => {
 })
 
 test('o status informa a hora atual e as métricas do PostgreSQL em execução', async () => {
-  const idleConnection = await database.reserve()
+  const idleConnection = await databasePool.connect()
 
   try {
-    await idleConnection`select 1`
-    const [{ server_version }] = await database`show server_version`
-    const [{ max_connections }] = await database`show max_connections`
+    const {
+      rows: [{ server_version }],
+    } = await databasePool.query('show server_version')
+    const {
+      rows: [{ max_connections }],
+    } = await databasePool.query('show max_connections')
     const maxConnections = Number(max_connections)
 
     const requestStartedAt = Date.now()

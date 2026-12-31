@@ -1,30 +1,7 @@
-import { env } from 'node:process'
-import postgres from 'postgres'
-
-interface DatabaseStatus {
-  version: string
-  maxConnections: number
-  openConnections: number
-}
-
-const sql = postgres({
-  host: env.PGHOST ?? '127.0.0.1',
-  database: env.POSTGRES_DB,
-  username: env.POSTGRES_USER,
-  password: env.POSTGRES_PASSWORD,
-  connect_timeout: 5,
-  idle_timeout: 30,
-})
+import { getDatabaseStatus } from '../../database/status'
 
 export default defineEventHandler(async (event) => {
-  const [database] = await sql<[DatabaseStatus]>`
-    select
-      current_setting('server_version') as version,
-      current_setting('max_connections')::integer as "maxConnections",
-      count(*)::integer as "openConnections"
-    from pg_stat_activity
-    where backend_type = 'client backend'
-  `
+  const database = await getDatabaseStatus()
 
   setHeader(event, 'Cache-Control', 'no-store')
 
