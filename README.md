@@ -18,3 +18,5 @@ npm run typecheck # Verifica os tipos do TypeScript e dos componentes Vue
 npm run build    # Gera o build de produção
 npm run preview  # Abre uma prévia local do build
 ```
+
+`npm test` gera o build de produção, verifica as respostas HTTP da Home e de uma rota inexistente e encerra o servidor de teste ao final.
