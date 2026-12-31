@@ -75,3 +75,9 @@ test('o status informa a hora atual e as métricas do PostgreSQL em execução',
     idleConnection.release()
   }
 })
+
+test('consulta o status na demonstração do lint', async () => {
+  const response = await fetch('/api/v1/status')
+
+  await response.json()
+})

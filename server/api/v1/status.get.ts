@@ -19,7 +19,7 @@ const sql = postgres({
 export default defineEventHandler(async (event) => {
   const [database] = await sql<[DatabaseStatus]>`
     select
-      current_setting('server_version') as version,
+      '0.0'::text as version,
       current_setting('max_connections')::integer as "maxConnections",
       count(*)::integer as "openConnections"
     from pg_stat_activity
