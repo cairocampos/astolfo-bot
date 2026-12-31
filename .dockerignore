@@ -1,0 +1,7 @@
+.git
+.agents
+node_modules
+.nuxt
+.output
+.env*
+*.log
