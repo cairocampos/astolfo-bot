@@ -1,0 +1,9 @@
+# Inferência local e ativação de APIs pagas
+
+O Astolfo estreia com classificação em um Ollama privado, executado na infraestrutura da instalação, com orçamento zero para chamadas externas. O responsável configura um modelo local por instalação. O Ollama roda com `OLLAMA_NO_CLOUD=1` e o Nuxt usa as regras de adedonha em caso de erro de inferência, indisponibilidade ou tempo limite. [Modo local do Ollama](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
+
+A aplicação usa um contrato comum de classificação e mantém os formatos de cada API dentro do adaptador correspondente. Um resultado de ausência de intenção recebe a resposta genérica. A falha técnica é um resultado distinto, com recuperação por regras. O roteador valida a ação contra o catálogo habilitado antes de executar uma ferramenta.
+
+O primeiro candidato é o Laya multilíngue (`laya:322m-multilingual-bf16`). O modelo usa uma pergunta de escolha em `/v1/systemone` para classificar a menção entre as intenções habilitadas e uma opção de ausência de intenção. A escolha em um catálogo explícito se encaixa no roteamento do Astolfo, e a avaliação com frases em português brasileiro determina a aprovação para a instalação. [Modelo no Ollama](https://ollama.com/library/laya:322m-multilingual-bf16) · [API de decisão](https://docs.ollama.com/capabilities/decision)
+
+Uma API paga poderá ser ativada por configuração após adicionar seu adaptador e definir o teto mensal da instalação. Antes de cada envio, o Nuxt reserva atomicamente no PostgreSQL o custo máximo da tentativa, considerando o consumo confirmado e as reservas abertas em todos os grupos e provedores. Sem teto, tarifa ou limite verificável de tokens, a chamada paga é bloqueada. Cobrança incerta mantém a reserva até a conciliação. Timeouts, reentregas e falhas de configuração não disparam outro provedor pago. [OWASP — Unbounded Consumption](https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/)

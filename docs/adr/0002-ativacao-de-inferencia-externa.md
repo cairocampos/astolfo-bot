@@ -1,7 +1,0 @@
-# Ativação de inferência externa
-
-A primeira versão do Astolfo tem orçamento zero para chamadas a modelos. O Nuxt pode classificar pedidos de adedonha por regras e só habilita um adaptador de LLM após confirmar que o serviço permite a automação e que a configuração impede cobranças. Essa política mantém a ferramenta disponível quando o provedor fica sem cota, exige pagamento ou está indisponível.
-
-O DeepSeek V4.1 Flash 1214 Free (`deepseek-v4.1-flash-free`) é o candidato para avaliar a classificação em português dentro do OpenCode com exemplos sintéticos. A API de inferência do OpenCode restringe modelos gratuitos a chamadas feitas pelo próprio OpenCode, e os termos do serviço restringem respostas automáticas. A ativação no WhatsApp depende de uma modalidade autorizada que respeite o orçamento e passe pela avaliação de qualidade. [Catálogo de modelos](https://opencode.ai/docs/console/models/) · [API de inferência](https://opencode.ai/docs/console/api/inference/#authentication) · [Termos do OpenCode](https://opencode.ai/legal/terms-of-service)
-
-Para habilitar APIs pagas futuramente, o responsável deve definir o teto mensal da instalação. Antes de cada envio, o Nuxt reserva no PostgreSQL o custo máximo da chamada em uma transação compartilhada por todos os grupos e provedores. Falhas com cobrança incerta mantêm a reserva até a conciliação. A decisão de autorizar essas chamadas pertence à aplicação e vale também para retentativas e trocas de provedor. [OWASP — Unbounded Consumption](https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/)
