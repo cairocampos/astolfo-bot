@@ -7,7 +7,7 @@ useHead({
 
 <template>
   <main>
-    <h1>Bot do Grupo</h1>
+    <h1>Astolfo Bot</h1>
     <p>Bot de WhatsApp para animar o grupo.</p>
   </main>
 </template>
