@@ -6,7 +6,8 @@ permissions:
   contents: read
 
 jobs:
-  lint:
+  eslint:
+    name: ESLint
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -21,7 +22,6 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        id: dependencies
         run: npm ci
         env:
           HUSKY: '0'
@@ -29,6 +29,25 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
+  prettier:
+    name: Prettier
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '26'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          HUSKY: '0'
+
       - name: Check formatting with Prettier
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: npm run format:check
