@@ -81,8 +81,18 @@ Se preferir criar e configurar a instância pela API após ativar a licença, ex
 
 ### Liberar o grupo e rodar o piloto
 
-Consulte `GET /group/list` no Swagger local do Evolution (`/swagger/index.html`) com a `EVOLUTION_INSTANCE_TOKEN`. Copie o `JID` do grupo escolhido para `WHATSAPP_PILOT_GROUP_JID`. Em `WHATSAPP_BOT_JIDS`, coloque o JID do número do Astolfo (DDI e número, seguido de `@s.whatsapp.net`) e, quando disponível em `Participants`, o `LID` correspondente ao mesmo número. Separe os dois com vírgula. O WhatsApp pode usar qualquer um deles na menção.
+Liste os grupos da instância com a API do Evolution.
+
+```sh
+(
+  . ./.env.pilot
+  curl -fsS "http://127.0.0.1:${EVOLUTION_PORT:-4400}/group/list" \
+    -H "apikey: $EVOLUTION_INSTANCE_TOKEN"
+)
+```
+
+Copie o `JID` do grupo escolhido para `WHATSAPP_PILOT_GROUP_JID`. Em `WHATSAPP_BOT_JIDS`, coloque o JID do número do Astolfo (DDI e número, seguido de `@s.whatsapp.net`) e, quando disponível em `Participants`, o `LID` correspondente ao mesmo número. Separe os dois com vírgula. O WhatsApp pode usar qualquer um deles na menção.
 
 Depois de editar `.env.pilot`, aplique a configuração com `docker compose --env-file .env.pilot -f compose.yaml -f compose.pilot.yaml up -d --wait astolfo`.
 
-No grupo, selecione o Astolfo na lista de menções e mande `@Astolfo, vamos jogar adedonha?`. Ele deve responder uma vez com o tema e a letra sorteados. Durante cinco minutos, conte quantas outras pessoas dão uma resposta válida. O critério do piloto é duas pessoas depois de um só convite. Registre o resultado na [issue #13](https://github.com/cairocampos/astolfo-bot/issues/13).
+No grupo, selecione o Astolfo na lista de menções e mande `@Astolfo, vamos jogar adedonha?`. Ele deve responder uma vez com o tema e a letra sorteados. Nos primeiros cinco minutos após essa mensagem, conte as pessoas distintas que deram uma resposta do tema com a letra sorteada, excluindo quem chamou o bot. O critério do piloto é duas pessoas após um só convite. Registre a contagem e se houve um segundo convite na [issue #13](https://github.com/cairocampos/astolfo-bot/issues/13).

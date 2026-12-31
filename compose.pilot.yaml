@@ -4,6 +4,7 @@ services:
     env_file:
       - .env.development
     environment:
+      DATABASE_URL: ''
       PGHOST: postgres
       EVOLUTION_URL: http://evolution-go:8080
       EVOLUTION_INSTANCE_TOKEN: ${EVOLUTION_INSTANCE_TOKEN:?Configure .env.pilot}

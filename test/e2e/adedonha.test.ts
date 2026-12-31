@@ -14,6 +14,8 @@ const sent: {
   body: unknown
 }[] = []
 let providerStatus = 200
+let providerReceived: (() => void) | undefined
+let providerResponse: Promise<void> | undefined
 const evolution = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
@@ -22,6 +24,8 @@ const evolution = createServer(async (request, response) => {
     token: request.headers.apikey,
     body: JSON.parse(Buffer.concat(chunks).toString()),
   })
+  providerReceived?.()
+  await providerResponse
   response.writeHead(providerStatus, { 'Content-Type': 'application/json' })
   response.end(JSON.stringify({ message: 'success', data: {} }))
 })
@@ -52,6 +56,8 @@ await setup({
 beforeEach(() => {
   sent.length = 0
   providerStatus = 200
+  providerReceived = undefined
+  providerResponse = undefined
 })
 
 afterAll(
@@ -77,15 +83,16 @@ function message() {
   }
 }
 
-function deliver(payload: ReturnType<typeof message>) {
+function deliver(payload: ReturnType<typeof message>, signal?: AbortSignal) {
   return fetch('/api/v1/evolution/webhook', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    signal,
   })
 }
 
-test('uma menção pedindo adedonha publica um desafio no grupo do piloto', async () => {
+test('uma menção pedindo adedonha publica uma rodada de adedonha no grupo do piloto', async () => {
   const response = await deliver(message())
 
   expect(response.status).toBe(204)
@@ -103,10 +110,13 @@ test('uma menção pedindo adedonha publica um desafio no grupo do piloto', asyn
   ])
 })
 
-test('um pedido para puxar a primeira rodada também inicia a adedonha', async () => {
+test.each([
+  'puxa a primeira rodada de adedonha',
+  'vamos de adedonha?',
+  'dá pra jogar adedonha?',
+])('uma marcação com "%s" inicia a adedonha', async (text) => {
   const payload = message()
-  payload.data.Message.extendedTextMessage.text =
-    '@123456789012345 puxa a primeira rodada de adedonha'
+  payload.data.Message.extendedTextMessage.text = `@123456789012345, ${text}`
 
   expect((await deliver(payload)).status).toBe(204)
   expect(sent).toHaveLength(1)
@@ -155,6 +165,13 @@ test.each<[string, (payload: TestEvent) => void]>([
         '@123456789012345 você conhece adedonha?'
     },
   ],
+  [
+    'a menção conta sobre uma partida anterior',
+    (payload) => {
+      payload.data.Message.extendedTextMessage.text =
+        '@123456789012345, ontem a gente foi jogar adedonha'
+    },
+  ],
 ])('o Astolfo fica em silêncio quando %s', async (_description, change) => {
   const payload = message()
   change(payload)
@@ -170,11 +187,24 @@ test('o webhook rejeita eventos de outra instância', async () => {
   expect(sent).toHaveLength(0)
 })
 
-test('entregas simultâneas do mesmo evento publicam um único desafio', async () => {
+test('entregas simultâneas do mesmo evento publicam uma rodada de adedonha', async () => {
   const payload = message()
-  const responses = await Promise.all([deliver(payload), deliver(payload)])
+  const received = Promise.withResolvers<undefined>()
+  const reply = Promise.withResolvers<undefined>()
+  providerReceived = () => received.resolve(undefined)
+  providerResponse = reply.promise
 
-  expect(responses.map((response) => response.status)).toEqual([204, 204])
+  const firstDelivery = deliver(payload)
+  await received.promise
+  try {
+    expect((await deliver(payload, AbortSignal.timeout(1_000))).status).toBe(
+      204,
+    )
+  } finally {
+    reply.resolve(undefined)
+    expect((await firstDelivery).status).toBe(204)
+  }
+
   expect(sent).toHaveLength(1)
 })
 

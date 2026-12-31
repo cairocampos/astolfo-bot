@@ -53,17 +53,23 @@ export function getGroupMention(
   return { messageId: info.ID, text: message.text }
 }
 
-export async function sendEvolutionText(
-  url: string,
-  token: string,
-  number: string,
-  id: string,
-  text: string,
-) {
+export async function sendEvolutionText({
+  url,
+  token,
+  recipientJid,
+  responseId,
+  text,
+}: {
+  url: string
+  token: string
+  recipientJid: string
+  responseId: string
+  text: string
+}) {
   const response = await fetch(new URL('/send/text', url), {
     method: 'POST',
     headers: { apikey: token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ number, id, text }),
+    body: JSON.stringify({ number: recipientJid, id: responseId, text }),
     redirect: 'error',
     signal: AbortSignal.timeout(12_000),
   })

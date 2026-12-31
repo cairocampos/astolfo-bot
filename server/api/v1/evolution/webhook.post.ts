@@ -43,17 +43,27 @@ export default defineEventHandler(async (event) => {
   const mention = getGroupMention(payload, group, botJids)
   if (!mention || !isAdedonhaRequest(mention.text)) return sendNoContent(event)
 
-  await publishAdedonhaRound(group, mention.messageId, async (id, prompt) => {
-    try {
-      await sendEvolutionText(url, token, group, id, prompt)
-    } catch (error) {
-      console.error('Adedonha message delivery failed', error)
-      throw createError({
-        statusCode: 502,
-        statusMessage: 'Evolution message delivery failed',
-      })
-    }
-  })
+  await publishAdedonhaRound(
+    group,
+    mention.messageId,
+    async (responseId, text) => {
+      try {
+        await sendEvolutionText({
+          url,
+          token,
+          recipientJid: group,
+          responseId,
+          text,
+        })
+      } catch (error) {
+        console.error('Adedonha message delivery failed', error)
+        throw createError({
+          statusCode: 502,
+          statusMessage: 'Evolution message delivery failed',
+        })
+      }
+    },
+  )
 
   return sendNoContent(event)
 })
