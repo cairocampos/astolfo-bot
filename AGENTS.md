@@ -2,6 +2,10 @@
 
 Astolfo Bot is a WhatsApp bot intended to liven up group conversations. The repository currently contains a Nuxt app built with Vue and TypeScript. Its landing page in `app/pages/index.vue` introduces the bot. WhatsApp integration and bot interactions are pending.
 
+## End-to-end tests
+
+Every route must have an end-to-end test that sends a real HTTP request to the running Nuxt server and uses a real PostgreSQL instance. Run the tests without mocking the server or database.
+
 ## Agent skills
 
 ### Issue tracker
