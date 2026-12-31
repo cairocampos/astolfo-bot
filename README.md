@@ -36,4 +36,6 @@ Na primeira configuração, gere o `.env.development` com uma senha local. O Git
 
 Inicie o PostgreSQL 19.0 com `docker compose up -d --wait`. O banco `astolfo_bot` fica disponível em `127.0.0.1:5432` com o usuário `astolfo` e a senha do `.env.development`. Use `docker compose stop` para parar o serviço. Os dados ficam no volume `postgres_data`.
 
+Quando `DATABASE_URL` está definida, a aplicação usa essa URL em vez de `PGHOST` e das variáveis `POSTGRES_*`. Para o Preview da Vercel, use a URL fornecida pela Neon. O `pg` ativa SSL com verificação do certificado por padrão para a URL e respeita os parâmetros SSL nela definidos. Em uma URL para PostgreSQL local sem TLS, use `sslmode=disable`.
+
 `GET /api/v1/status` retorna `timestamp` em UTC, em formato ISO 8601, e `database` com `version`, `maxConnections` e `openConnections`. A contagem inclui todas as conexões de clientes abertas na instância, inclusive as ociosas.
