@@ -58,3 +58,32 @@ curl --fail http://127.0.0.1:4400/server/ok
 O painel fica em [http://127.0.0.1:4400/manager/login](http://127.0.0.1:4400/manager/login). Use a chave `EVOLUTION_GLOBAL_API_KEY` no painel. As operações da API exigem ativação de licença. [Instalação oficial com Docker](https://github.com/evolution-foundation/evolution-go/blob/main/docs/wiki/fundamentos/installation.md) · [Ativação da licença](https://github.com/evolution-foundation/evolution-go#license-activation).
 
 Para parar os serviços, use `docker compose -f compose.evolution.yaml --env-file .env.evolution stop`.
+
+#### Webhook do Evolution GO
+
+O webhook de diagnóstico fica desativado por padrão. Para receber entregas do contêiner no Nuxt local, execute:
+
+```sh
+NUXT_EVOLUTION_WEBHOOK_ENABLED=true \
+  __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=host.docker.internal \
+  npm run dev -- --host 127.0.0.1 --port 3001
+```
+
+Depois de ativar a licença no painel, crie uma instância de teste. Com o token dessa instância em `EVOLUTION_INSTANCE_TOKEN`, configure a URL do webhook e a assinatura `MESSAGE` ao conectar:
+
+```sh
+curl --fail-with-body http://127.0.0.1:4400/instance/connect \
+  -H "apikey: ${EVOLUTION_INSTANCE_TOKEN:?Defina o token da instância de teste}" \
+  -H 'Content-Type: application/json' \
+  --data '{"webhookUrl":"http://host.docker.internal:3001/api/v1/webhooks/evolution","subscribe":["MESSAGE"]}'
+```
+
+Conclua o pareamento pelo painel e envie uma mensagem para um grupo de teste do qual o número pareado participa. O Nuxt responde `200` com `{"received":true}` e imprime uma linha `[Evolution GO]` por entrega, com credenciais como `instanceToken` ocultas. [Guia oficial de webhooks](https://github.com/evolution-foundation/evolution-go/blob/0.7.3/docs/wiki/recursos-avancados/events-system.md#webhook).
+
+Também é possível verificar a rota localmente com um evento fictício:
+
+```sh
+curl --fail-with-body http://127.0.0.1:3001/api/v1/webhooks/evolution \
+  -H 'Content-Type: application/json' \
+  --data '{"event":"Message","instanceName":"astolfo-teste","instanceToken":"ficticio","data":{"Message":{"conversation":"Olá, Astolfo!"}}}'
+```
