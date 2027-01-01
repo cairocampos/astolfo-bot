@@ -10,5 +10,11 @@ export default defineNuxtConfig({
     evolutionBaseUrl: 'http://127.0.0.1:4400',
     evolutionRequestTimeoutMs: 15000,
     evolutionReactionRetryMs: 5000,
+    openaiApiKey: '',
+    openaiBaseUrl: 'https://api.openai.com/v1',
+    openaiIntentModel: 'gpt-6-luna',
+    openaiRequestTimeoutMs: 15000,
+    viaCepBaseUrl: 'https://viacep.com.br',
+    viaCepRequestTimeoutMs: 5000,
   },
 })

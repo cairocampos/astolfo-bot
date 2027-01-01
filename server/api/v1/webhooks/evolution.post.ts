@@ -1,7 +1,7 @@
 import {
   asRecord,
   getEvolutionConfig,
-  getBareMentionRequest,
+  getMentionRequest,
   isInstanceDelivery,
 } from '../../../astolfo/evolution'
 import { enqueueAstolfoRequest } from '../../../database/astolfo-requests'
@@ -29,7 +29,7 @@ export default defineEventHandler(async (event) => {
   if (!config) throw createError({ statusCode: 503 })
   if (!isInstanceDelivery(body, config)) throw createError({ statusCode: 401 })
 
-  const request = getBareMentionRequest(body, config)
+  const request = getMentionRequest(body, config)
   if (request) {
     try {
       await enqueueAstolfoRequest(request)

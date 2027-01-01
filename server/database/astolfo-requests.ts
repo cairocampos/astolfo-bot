@@ -8,6 +8,8 @@ interface AstolfoRequest {
   groupJid: string
   messageId: string
   participantJid: string
+  text: string | null
+  toolName: string | null
   state: 'pending' | 'sending' | 'reacting'
   result: SendResult | null
   receivedAt: Date
@@ -40,6 +42,7 @@ function prepareSchema() {
         (state in ('reacting', 'completed') and result is not null and request_text is null)
       )
     );
+    alter table astolfo_requests add column if not exists tool_name text;
     create index if not exists astolfo_requests_pending_idx
       on astolfo_requests (instance_id, next_attempt_at, id)
       where state <> 'completed';
@@ -97,7 +100,8 @@ export async function withNextAstolfoRequest(
     } = await client.query<AstolfoRequest>(
       `
       select id, instance_id as "instanceId", group_jid as "groupJid", message_id as "messageId",
-        participant_jid as "participantJid", state, result, received_at as "receivedAt"
+        participant_jid as "participantJid", request_text as text, tool_name as "toolName",
+        state, result, received_at as "receivedAt"
       from astolfo_requests
       where instance_id = $1 and state <> 'completed' and next_attempt_at <= now()
       order by next_attempt_at, id
@@ -119,10 +123,14 @@ export async function withNextAstolfoRequest(
   }
 }
 
-export async function markSending(client: PoolClient, id: string) {
+export async function markSending(
+  client: PoolClient,
+  id: string,
+  toolName: string | null,
+) {
   await client.query(
-    "update astolfo_requests set state = 'sending' where id = $1",
-    [id],
+    "update astolfo_requests set state = 'sending', tool_name = $2 where id = $1",
+    [id, toolName],
   )
 }
 
@@ -130,14 +138,15 @@ export async function recordResult(
   client: PoolClient,
   id: string,
   result: SendResult,
+  toolName: string | null,
 ) {
   await client.query(
     `
     update astolfo_requests
-    set state = 'reacting', result = $2, result_at = now(), request_text = null
+    set state = 'reacting', result = $2, result_at = now(), request_text = null, tool_name = $3
     where id = $1
   `,
-    [id, result],
+    [id, result, toolName],
   )
 }
 

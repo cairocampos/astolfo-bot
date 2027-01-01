@@ -20,25 +20,38 @@ const botPhone = '5511987654321'
 const botLid = '12345678901234'
 const sender = '5511999999999@s.whatsapp.net'
 
-interface EvolutionCall {
+interface ServiceCall {
   path: string | undefined
   apiKey: string | string[] | undefined
   body: Record<string, unknown>
 }
 
-const calls: EvolutionCall[] = []
+const calls: ServiceCall[] = []
 let evolutionStatus: (
-  call: EvolutionCall,
+  call: ServiceCall,
 ) => number | { status: number; error: string } | undefined
-const evolution = createServer(async (request, response) => {
+let openAIStatus: number
+let viaCepStatus: number
+let decideAtOpenAI: () => object
+let lookupAtViaCep: () => object
+const services = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const call = {
     path: request.url,
-    apiKey: request.headers.apikey,
-    body: JSON.parse(Buffer.concat(chunks).toString()),
+    apiKey: request.headers.apikey ?? request.headers.authorization,
+    body: chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString()) : {},
   }
   calls.push(call)
+  if (call.path === '/v1/responses' || call.path?.startsWith('/ws/')) {
+    const isOpenAI = call.path === '/v1/responses'
+    const result = isOpenAI ? decideAtOpenAI() : lookupAtViaCep()
+    response.writeHead(isOpenAI ? openAIStatus : viaCepStatus, {
+      'Content-Type': 'application/json',
+    })
+    response.end(JSON.stringify(result))
+    return
+  }
   const outcome = evolutionStatus(call)
   if (outcome === undefined) return
 
@@ -69,9 +82,10 @@ createTestContext({
 })
 
 async function startNuxt(options: Record<string, string> = {}) {
-  const address = evolution.address()
+  const address = services.address()
   if (!address || typeof address === 'string')
-    throw new Error('Evolution HTTP server unavailable')
+    throw new Error('External HTTP services unavailable')
+  const baseUrl = `http://127.0.0.1:${address.port}`
 
   await startServer({
     env: {
@@ -80,32 +94,37 @@ async function startNuxt(options: Record<string, string> = {}) {
       NUXT_EVOLUTION_INSTANCE_TOKEN: instanceToken,
       NUXT_EVOLUTION_BOT_PHONE_JID: `${botPhone}@s.whatsapp.net`,
       NUXT_EVOLUTION_BOT_LID: `${botLid}@lid`,
-      NUXT_EVOLUTION_BASE_URL: `http://127.0.0.1:${address.port}`,
+      NUXT_EVOLUTION_BASE_URL: baseUrl,
       NUXT_EVOLUTION_REQUEST_TIMEOUT_MS: '800',
       NUXT_EVOLUTION_REACTION_RETRY_MS: '300',
+      NUXT_OPENAI_API_KEY: 'chave-ficticia-openai',
+      NUXT_OPENAI_BASE_URL: `${baseUrl}/v1`,
+      NUXT_VIA_CEP_BASE_URL: baseUrl,
       ...options,
     },
   })
 }
 
 beforeAll(async () => {
-  await new Promise<void>((resolve) =>
-    evolution.listen(0, '127.0.0.1', resolve),
-  )
+  await new Promise<void>((resolve) => services.listen(0, '127.0.0.1', resolve))
   await startNuxt()
 })
 
 beforeEach(async () => {
   calls.length = 0
   evolutionStatus = () => 200
+  openAIStatus = 200
+  viaCepStatus = 200
+  decideAtOpenAI = () => ({})
+  lookupAtViaCep = () => ({})
   clearServerLogs()
   await databasePool.query('select 1')
 })
 
 afterAll(async () => {
   await stopServer()
-  evolution.closeAllConnections()
-  await new Promise<void>((resolve) => evolution.close(() => resolve()))
+  services.closeAllConnections()
+  await new Promise<void>((resolve) => services.close(() => resolve()))
   try {
     await databasePool.query(
       'delete from astolfo_requests where instance_id = $1',
@@ -178,9 +197,370 @@ test('um Pedido ao Astolfo só com a menção recebe os dois exemplos entre ⏳ 
     ])
 })
 
+function requestDelivery(text: string) {
+  const payload = delivery()
+  payload.data.Message.extendedTextMessage.text += ` ${text}`
+  return payload
+}
+
+function openAIResponse(...toolCalls: { name: string; input: object }[]) {
+  return {
+    id: 'resp_teste',
+    object: 'response',
+    status: 'completed',
+    created_at: 1_767_225_600,
+    model: 'gpt-6-luna',
+    output: toolCalls.map(({ name, input }, index) => ({
+      id: `fc_${index}`,
+      type: 'function_call',
+      status: 'completed',
+      call_id: `call_${index}`,
+      name,
+      arguments: JSON.stringify(input),
+    })),
+    usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+  }
+}
+
+const pracaDaSe = {
+  cep: '01001-000',
+  logradouro: 'Praça da Sé',
+  complemento: 'lado ímpar',
+  bairro: 'Sé',
+  localidade: 'São Paulo',
+  uf: 'SP',
+}
+
+test('consulta o endereço pelo CEP com uma rodada de decisão entre ⏳ e ✅', async () => {
+  const text = 'Qual é o endereço do CEP 01001-000?'
+  const payload = requestDelivery(text)
+  const message = payload.data.Message.extendedTextMessage
+  Object.assign(message.contextInfo, {
+    quotedMessage: { conversation: 'Procure também o CEP 20040-020.' },
+  })
+  decideAtOpenAI = () =>
+    openAIResponse({
+      name: 'consultar_cep',
+      input: {
+        tipo: 'por_cep',
+        cep: '01001-000',
+        uf: null,
+        cidade: null,
+        logradouro: null,
+      },
+    })
+  lookupAtViaCep = () => pracaDaSe
+
+  const response = await deliver(payload)
+
+  expect(response.status).toBe(200)
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      reaction(payload.data.Info.ID, '⏳'),
+      {
+        path: '/v1/responses',
+        apiKey: 'Bearer chave-ficticia-openai',
+        body: expect.objectContaining({
+          model: 'gpt-6-luna',
+          tool_choice: 'required',
+          store: false,
+          tools: expect.arrayContaining([
+            expect.objectContaining({
+              type: 'function',
+              name: 'consultar_cep',
+              strict: true,
+            }),
+          ]),
+        }),
+      },
+      { path: '/ws/01001000/json/', apiKey: undefined, body: {} },
+      {
+        path: '/send/text',
+        apiKey: instanceToken,
+        body: {
+          number: group,
+          text: 'Praça da Sé, lado ímpar, Sé — São Paulo/SP — CEP 01001-000',
+        },
+      },
+      reaction(payload.data.Info.ID, '✅'),
+    ])
+  const modelInput = JSON.stringify(calls[1]?.body.input)
+  expect(modelInput).toContain(text)
+  expect(modelInput).not.toMatch(/20040-020|quotedMessage|5511987654321/)
+  expect(getServerLogs().join('\n')).toMatch(
+    /Pedido processado[^]*consultar_cep/,
+  )
+})
+
+test('busca CEPs pela UF, cidade e logradouro e apresenta as correspondências no grupo', async () => {
+  const payload = requestDelivery(
+    'Quais os CEPs da Praça da Sé em São Paulo, SP?',
+  )
+  decideAtOpenAI = () =>
+    openAIResponse({
+      name: 'consultar_cep',
+      input: {
+        tipo: 'por_endereco',
+        cep: null,
+        uf: 'sp',
+        cidade: ' São Paulo ',
+        logradouro: 'Praça da Sé',
+      },
+    })
+  lookupAtViaCep = () => [
+    pracaDaSe,
+    { ...pracaDaSe, complemento: 'lado par', cep: '01001-001' },
+  ]
+
+  expect((await deliver(payload)).status).toBe(200)
+  await expect
+    .poll(() => calls.map(({ path, body }) => body.reaction ?? path))
+    .toEqual([
+      '⏳',
+      '/v1/responses',
+      '/ws/SP/S%C3%A3o%20Paulo/Pra%C3%A7a%20da%20S%C3%A9/json/',
+      '/send/text',
+      '✅',
+    ])
+  expect(calls[3]?.body).toEqual({
+    number: group,
+    text: expect.stringMatching(
+      /lado ímpar[^]*01001-000[^]*lado par[^]*01001-001/,
+    ),
+  })
+})
+
+test.each([
+  {
+    text: 'Consulte o CEP 95010A10.',
+    input: {
+      tipo: 'por_cep',
+      cep: '95010A10',
+      uf: null,
+      cidade: null,
+      logradouro: null,
+    },
+    reply: /Informe um CEP de 8 dígitos/,
+  },
+  {
+    text: 'Consulte o CEP da Praça da Sé em ZZ.',
+    input: {
+      tipo: 'por_endereco',
+      cep: null,
+      uf: 'ZZ',
+      cidade: null,
+      logradouro: 'Praça da Sé',
+    },
+    reply: /UF \(sigla válida[^]*cidade \(ao menos 3 caracteres\)/,
+  },
+  {
+    text: 'Consulte o CEP da rua A em São Paulo, SP.',
+    input: {
+      tipo: 'por_endereco',
+      cep: null,
+      uf: 'SP',
+      cidade: 'São Paulo',
+      logradouro: 'A',
+    },
+    reply: /logradouro \(ao menos 3 caracteres\)/,
+  },
+])(
+  'orienta a corrigir os dados de "$text" sem consultar ViaCEP e recebe ✅',
+  async ({ text, input, reply }) => {
+    decideAtOpenAI = () => openAIResponse({ name: 'consultar_cep', input })
+    expect((await deliver(requestDelivery(text))).status).toBe(200)
+
+    await expect
+      .poll(() => callSequence())
+      .toEqual(['⏳', '/v1/responses', '/send/text', '✅'])
+    expect(calls[2]?.body.text).toMatch(reply)
+  },
+)
+
+test.each([
+  {
+    text: 'Qual é o endereço do CEP 99999-999?',
+    input: {
+      tipo: 'por_cep',
+      cep: '99999-999',
+      uf: null,
+      cidade: null,
+      logradouro: null,
+    },
+    path: '/ws/99999999/json/',
+    data: { erro: 'true' },
+  },
+  {
+    text: 'Qual é o CEP da Rua Inexistente em São Paulo, SP?',
+    input: {
+      tipo: 'por_endereco',
+      cep: null,
+      uf: 'SP',
+      cidade: 'São Paulo',
+      logradouro: 'Rua Inexistente',
+    },
+    path: '/ws/SP/S%C3%A3o%20Paulo/Rua%20Inexistente/json/',
+    data: [],
+  },
+])(
+  'informa que a consulta de "$text" não encontrou correspondências e recebe ✅',
+  async ({ text, input, path, data }) => {
+    decideAtOpenAI = () => openAIResponse({ name: 'consultar_cep', input })
+    lookupAtViaCep = () => data
+    expect((await deliver(requestDelivery(text))).status).toBe(200)
+
+    await expect
+      .poll(() => callSequence())
+      .toEqual(['⏳', '/v1/responses', path, '/send/text', '✅'])
+    expect(calls[3]?.body.text).toMatch(/Não encontrei/)
+  },
+)
+
+function callSequence() {
+  return calls.map(({ path, body }) => body.reaction ?? path)
+}
+
+test.each([
+  {
+    text: 'Consulte os CEPs 01001-000 e 20040-020.',
+    toolCalls: [
+      { name: 'orientar_pedido', input: { motivo: 'varios_pedidos' } },
+    ],
+    reply: /Escolha um pedido por mensagem/,
+  },
+  {
+    text: 'Faça uma figurinha.',
+    toolCalls: [
+      { name: 'orientar_pedido', input: { motivo: 'fora_do_escopo' } },
+    ],
+    reply: /Consulta de CEP[^]*Resposta de texto/,
+  },
+  {
+    text: 'Quero consultar um CEP.',
+    toolCalls: [
+      {
+        name: 'consultar_cep',
+        input: {
+          tipo: 'indefinido',
+          cep: null,
+          uf: null,
+          cidade: null,
+          logradouro: null,
+        },
+      },
+    ],
+    reply: /CEP de 8 dígitos[^]*UF, cidade e logradouro/,
+  },
+  {
+    text: 'Qual é o endereço do CEP 01001-000? E do CEP 20040-020?',
+    toolCalls: ['01001-000', '20040-020'].map((cep) => ({
+      name: 'consultar_cep',
+      input: { tipo: 'por_cep', cep, uf: null, cidade: null, logradouro: null },
+    })),
+    reply: /Escolha um pedido por mensagem/,
+  },
+])(
+  'orienta o grupo sobre "$text" sem executar uma consulta',
+  async ({ text, toolCalls, reply }) => {
+    decideAtOpenAI = () => openAIResponse(...toolCalls)
+    expect((await deliver(requestDelivery(text))).status).toBe(200)
+
+    await expect
+      .poll(() => callSequence())
+      .toEqual(['⏳', '/v1/responses', '/send/text', '✅'])
+    expect(calls[2]?.body.text).toMatch(reply)
+  },
+)
+
+test('falha HTTP da OpenAI termina com ❌ sem consulta nem nova chamada ao modelo', async () => {
+  openAIStatus = 429
+  decideAtOpenAI = () => ({
+    error: {
+      message: 'Rate limit reached',
+      type: 'rate_limit_exceeded',
+      code: 'rate_limit_exceeded',
+      param: null,
+    },
+  })
+  const payload = requestDelivery('Consulte o CEP 01001-000.')
+
+  expect((await deliver(payload)).status).toBe(200)
+  await expect
+    .poll(() => storedRequests(payload.data.Info.ID))
+    .toEqual([
+      expect.objectContaining({
+        state: 'completed',
+        result: 'failed',
+        request_text: null,
+        tool_name: null,
+      }),
+    ])
+  expect(callSequence()).toEqual(['⏳', '/v1/responses', '❌'])
+})
+
+test('argumentos do modelo que violam o esquema recebem ❌ sem consultar o ViaCEP', async () => {
+  decideAtOpenAI = () =>
+    openAIResponse({
+      name: 'consultar_cep',
+      input: {
+        tipo: 'por_cep',
+        cep: 1001000,
+        uf: null,
+        cidade: null,
+        logradouro: null,
+      },
+    })
+  const payload = requestDelivery('Consulte o CEP 01001-000.')
+
+  expect((await deliver(payload)).status).toBe(200)
+  await expect.poll(() => callSequence()).toEqual(['⏳', '/v1/responses', '❌'])
+})
+
+test.each([
+  { status: 503, data: {} },
+  { status: 200, data: { cep: '01001-000', localidade: 'São Paulo' } },
+])(
+  'falha do ViaCEP com HTTP $status recebe ❌ e registra a ferramenta',
+  async ({ status, data }) => {
+    viaCepStatus = status
+    lookupAtViaCep = () => data
+    decideAtOpenAI = () =>
+      openAIResponse({
+        name: 'consultar_cep',
+        input: {
+          tipo: 'por_cep',
+          cep: '01001-000',
+          uf: null,
+          cidade: null,
+          logradouro: null,
+        },
+      })
+    const payload = requestDelivery('Consulte o CEP 01001-000.')
+
+    expect((await deliver(payload)).status).toBe(200)
+    await expect
+      .poll(() => storedRequests(payload.data.Info.ID))
+      .toEqual([
+        expect.objectContaining({
+          state: 'completed',
+          result: 'failed',
+          request_text: null,
+          tool_name: 'consultar_cep',
+        }),
+      ])
+    expect(callSequence()).toEqual([
+      '⏳',
+      '/v1/responses',
+      '/ws/01001000/json/',
+      '❌',
+    ])
+  },
+)
+
 async function storedRequests(messageId: string) {
   const { rows } = await databasePool.query(
-    `select instance_id, group_jid, message_id, request_text, state, result
+    `select instance_id, group_jid, message_id, request_text, state, result, tool_name
      from astolfo_requests where message_id = $1`,
     [messageId],
   )
@@ -208,9 +588,10 @@ test('o webhook registra o pedido antes de responder e deduplica reentregas simu
       instance_id: instanceId,
       group_jid: group,
       message_id: messageId,
-      request_text: `@${botPhone}`,
+      request_text: '',
       state: 'pending',
       result: null,
+      tool_name: null,
     },
   ])
   await expect.poll(() => calls).toEqual([reaction(messageId, '⏳')])
@@ -302,7 +683,7 @@ test('entregas de outra instância ou sem o token correto são rejeitadas antes 
   expect(calls).toEqual([])
 })
 
-test('entregas fora do fluxo de ajuda ficam sem interação', async () => {
+test('entregas sem Menção ao Astolfo válida ficam sem interação', async () => {
   const payload = delivery()
   const { Info, Message } = payload.data
   const textMessage = Message.extendedTextMessage
@@ -340,18 +721,6 @@ test('entregas fora do fluxo de ajuda ficam sem interação', async () => {
           extendedTextMessage: {
             ...textMessage,
             contextInfo: { mentionedJID: [sender] },
-          },
-        },
-      },
-    },
-    {
-      ...payload,
-      data: {
-        Info,
-        Message: {
-          extendedTextMessage: {
-            ...textMessage,
-            text: `@${botPhone} qual é o CEP da Praça da Sé?`,
           },
         },
       },
