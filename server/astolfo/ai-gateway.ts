@@ -1,5 +1,4 @@
-import { createOpenAI } from '@ai-sdk/openai'
-import { generateText, stepCountIs } from 'ai'
+import { createGateway, generateText, stepCountIs } from 'ai'
 import {
   intentInstructions,
   intentTools,
@@ -7,28 +6,30 @@ import {
   type IdentifyRequestIntent,
 } from './requests'
 
-export function createOpenAIModels(
+export function createGatewayModels(
   config: ReturnType<typeof useRuntimeConfig>,
 ) {
-  const openai = createOpenAI({
-    apiKey: config.openaiApiKey,
-    baseURL: config.openaiBaseUrl,
+  const gateway = createGateway({
+    baseURL: config.aiGatewayBaseUrl || undefined,
   })
-  const intentModel = openai.responses(config.openaiIntentModel)
-  const replyModel = openai.responses(config.openaiReplyModel)
+  const intentModel = gateway(config.aiIntentModel)
+  const replyModel = gateway(config.aiReplyModel)
   const tools = Object.fromEntries(
     Object.entries(intentTools).map(([name, definition]) => [
       name,
       { ...definition, strict: true },
     ]),
   )
+  const providerOptions = {
+    gateway: { only: ['openai'] },
+    openai: { store: false },
+  }
 
   function requestOptions() {
-    if (!config.openaiApiKey) throw new Error('Chave da OpenAI ausente')
-
     return {
       maxRetries: 0,
-      abortSignal: AbortSignal.timeout(config.openaiRequestTimeoutMs),
+      abortSignal: AbortSignal.timeout(config.aiRequestTimeoutMs),
+      reasoning: 'low' as const,
     }
   }
 
@@ -40,12 +41,8 @@ export function createOpenAIModels(
       toolChoice: 'required',
       stopWhen: stepCountIs(1),
       providerOptions: {
-        openai: {
-          store: false,
-          parallelToolCalls: false,
-          reasoningEffort: 'low',
-          reasoningSummary: null,
-        },
+        ...providerOptions,
+        openai: { ...providerOptions.openai, parallelToolCalls: false },
       },
       system: intentInstructions,
       prompt: text,
@@ -57,7 +54,7 @@ export function createOpenAIModels(
     const { text, finishReason } = await generateText({
       ...requestOptions(),
       model: replyModel,
-      providerOptions: { openai: { store: false, reasoningEffort: 'low' } },
+      providerOptions,
       system:
         'Você é o Astolfo. Responda em português do Brasil usando somente o pedido atual como contexto da conversa. Seja direto e, se faltar contexto para responder, peça esclarecimentos.',
       prompt: requestText,
