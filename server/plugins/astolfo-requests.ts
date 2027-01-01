@@ -6,7 +6,7 @@ import {
   withNextAstolfoRequest,
 } from '../database/astolfo-requests'
 import { createEvolutionClient, getEvolutionConfig } from '../astolfo/evolution'
-import { createOpenAIModels } from '../astolfo/openai'
+import { createGatewayModels } from '../astolfo/ai-gateway'
 import { createRequestResponder } from '../astolfo/requests'
 
 export default defineNitroPlugin((nitroApp) => {
@@ -16,7 +16,7 @@ export default defineNitroPlugin((nitroApp) => {
 
   const { instanceId, reactionRetryMs } = config
   const evolution = createEvolutionClient(config)
-  const { identifyIntent, generateTextReply } = createOpenAIModels(runtime)
+  const { identifyIntent, generateTextReply } = createGatewayModels(runtime)
   const respond = createRequestResponder(
     identifyIntent,
     generateTextReply,

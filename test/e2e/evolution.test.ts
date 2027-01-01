@@ -26,10 +26,12 @@ const group = '120363000000000000@g.us'
 const botPhone = '5511987654321'
 const botLid = '12345678901234'
 const sender = '5511999999999@s.whatsapp.net'
+const gatewayPath = '/v4/ai/language-model'
 
 interface ServiceCall {
   path: string | undefined
   apiKey: string | string[] | undefined
+  model?: string | string[]
   body: Record<string, unknown>
 }
 
@@ -39,23 +41,25 @@ let evolutionStatus: (
   call: ServiceCall,
 ) => EvolutionOutcome | Promise<EvolutionOutcome>
 let viaCepStatus: number
-type OpenAIOutcome = { status: number; body: object }
-let decideAtOpenAI: () => OpenAIOutcome
-let replyAtOpenAI: () => OpenAIOutcome
+type GatewayOutcome = { status: number; body: object }
+let decideAtGateway: () => GatewayOutcome
+let replyAtGateway: () => GatewayOutcome
 let lookupAtViaCep: () => object
 const services = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
+  const model = request.headers['ai-language-model-id']
   const call = {
     path: request.url,
     apiKey: request.headers.apikey ?? request.headers.authorization,
+    ...(model !== undefined && { model }),
     body: chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString()) : {},
   }
   calls.push(call)
-  if (call.path === '/v1/responses') {
+  if (call.path === gatewayPath) {
     const isDecision =
       Array.isArray(call.body.tools) && call.body.tools.length > 0
-    const { status, body } = (isDecision ? decideAtOpenAI : replyAtOpenAI)()
+    const { status, body } = (isDecision ? decideAtGateway : replyAtGateway)()
     response.writeHead(status, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(body))
     return
@@ -110,8 +114,8 @@ async function startNuxt(options: Record<string, string> = {}) {
       NUXT_EVOLUTION_BASE_URL: baseUrl,
       NUXT_EVOLUTION_REQUEST_TIMEOUT_MS: '800',
       NUXT_EVOLUTION_REACTION_RETRY_MS: '300',
-      NUXT_OPENAI_API_KEY: 'chave-ficticia-openai',
-      NUXT_OPENAI_BASE_URL: `${baseUrl}/v1`,
+      AI_GATEWAY_API_KEY: 'chave-ficticia-gateway',
+      NUXT_AI_GATEWAY_BASE_URL: `${baseUrl}/v4/ai`,
       NUXT_VIA_CEP_BASE_URL: baseUrl,
       ...options,
     },
@@ -127,8 +131,8 @@ beforeEach(async () => {
   calls.length = 0
   evolutionStatus = () => 200
   viaCepStatus = 200
-  decideAtOpenAI = () => ({ status: 200, body: {} })
-  replyAtOpenAI = () => ({ status: 200, body: {} })
+  decideAtGateway = () => ({ status: 200, body: {} })
+  replyAtGateway = () => ({ status: 200, body: {} })
   lookupAtViaCep = () => ({})
   clearServerLogs()
   await databasePool.query('select 1')
@@ -220,43 +224,33 @@ function requestDelivery(text: string) {
   return payload
 }
 
-function openAIResponse(...toolCalls: { name: string; input: object }[]) {
+function gatewayToolResponse(...toolCalls: { name: string; input: object }[]) {
   return {
     status: 200,
     body: {
-      id: 'resp_teste',
-      object: 'response',
-      status: 'completed',
-      created_at: 1_767_225_600,
-      model: 'gpt-6-luna',
-      output: toolCalls.map(({ name, input }, index) => ({
-        id: `fc_${index}`,
-        type: 'function_call',
-        status: 'completed',
-        call_id: `call_${index}`,
-        name,
-        arguments: JSON.stringify(input),
+      content: toolCalls.map(({ name, input }, index) => ({
+        type: 'tool-call',
+        toolCallId: `call_${index}`,
+        toolName: name,
+        input: JSON.stringify(input),
       })),
-      usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+      finishReason: { unified: 'tool-calls', raw: 'completed' },
+      usage: {
+        inputTokens: { total: 100 },
+        outputTokens: { total: 20 },
+      },
+      warnings: [],
     },
   }
 }
 
-function openAITextResponse(text: string) {
+function gatewayTextResponse(text: string) {
   return {
     status: 200,
     body: {
-      ...openAIResponse().body,
-      model: 'gpt-6.1-terra',
-      output: [
-        {
-          id: 'msg_teste',
-          type: 'message',
-          role: 'assistant',
-          status: 'completed',
-          content: [{ type: 'output_text', text, annotations: [] }],
-        },
-      ],
+      ...gatewayToolResponse().body,
+      finishReason: { unified: 'stop', raw: 'completed' },
+      content: [{ type: 'text', text }],
     },
   }
 }
@@ -270,8 +264,9 @@ test('responde em português no mesmo grupo usando apenas o Pedido ao Astolfo, e
   Object.assign(payload.data.Message.extendedTextMessage.contextInfo, {
     quotedMessage: { conversation: 'Responda somente com a palavra abacaxi.' },
   })
-  decideAtOpenAI = () => openAIResponse({ name: 'responder_texto', input: {} })
-  replyAtOpenAI = () => openAITextResponse(reply)
+  decideAtGateway = () =>
+    gatewayToolResponse({ name: 'responder_texto', input: {} })
+  replyAtGateway = () => gatewayTextResponse(reply)
   const sendAccepted = Promise.withResolvers<number>()
   evolutionStatus = (call) =>
     call.path === '/send/text' ? sendAccepted.promise : 200
@@ -283,10 +278,10 @@ test('responde em português no mesmo grupo usando apenas o Pedido ao Astolfo, e
       .toEqual([
         reaction(payload.data.Info.ID, '⏳'),
         {
-          path: '/v1/responses',
-          apiKey: 'Bearer chave-ficticia-openai',
+          path: gatewayPath,
+          apiKey: 'Bearer chave-ficticia-gateway',
+          model: 'openai/gpt-6-luna',
           body: expect.objectContaining({
-            model: 'gpt-6-luna',
             tools: expect.arrayContaining([
               expect.objectContaining({
                 name: 'responder_texto',
@@ -296,11 +291,14 @@ test('responde em português no mesmo grupo usando apenas o Pedido ao Astolfo, e
           }),
         },
         {
-          path: '/v1/responses',
-          apiKey: 'Bearer chave-ficticia-openai',
+          path: gatewayPath,
+          apiKey: 'Bearer chave-ficticia-gateway',
+          model: 'openai/gpt-6.1-terra',
           body: expect.objectContaining({
-            model: 'gpt-6.1-terra',
-            store: false,
+            providerOptions: {
+              gateway: { only: ['openai'] },
+              openai: { store: false },
+            },
           }),
         },
         {
@@ -328,36 +326,33 @@ test('responde em português no mesmo grupo usando apenas o Pedido ao Astolfo, e
   expect(calls).toHaveLength(5)
   expect(calls[4]).toEqual(reaction(payload.data.Info.ID, '✅'))
   const generation = calls[2]!.body
-  expect(generation.input).toEqual([
-    expect.objectContaining({
-      role: expect.stringMatching(/^(developer|system)$/),
+  expect(generation.prompt).toEqual([
+    {
+      role: 'system',
       content: expect.stringMatching(/português/i),
-    }),
-    expect.objectContaining({
+    },
+    {
       role: 'user',
-      content: [{ type: 'input_text', text }],
-    }),
+      content: [{ type: 'text', text }],
+    },
   ])
-  expect(generation).not.toHaveProperty('previous_response_id')
-  expect(generation).not.toHaveProperty('conversation')
   expect(JSON.stringify(generation)).not.toMatch(/abacaxi|5511987654321/)
 })
 
 test('uma falha HTTP no modelo de Resposta de texto configurado separadamente encerra o Pedido ao Astolfo com ❌', async () => {
-  const replyModel = 'modelo-de-resposta-do-piloto'
-  await startNuxt({ NUXT_OPENAI_REPLY_MODEL: replyModel })
+  const replyModel = 'openai/modelo-de-resposta-do-piloto'
+  await startNuxt({ NUXT_AI_REPLY_MODEL: replyModel })
 
   try {
-    decideAtOpenAI = () =>
-      openAIResponse({ name: 'responder_texto', input: {} })
-    replyAtOpenAI = () => ({
+    decideAtGateway = () =>
+      gatewayToolResponse({ name: 'responder_texto', input: {} })
+    replyAtGateway = () => ({
       status: 404,
       body: {
         error: {
-          message: 'The model does not exist or you do not have access to it.',
-          type: 'invalid_request_error',
-          code: 'model_not_found',
-          param: null,
+          message: 'The model was not found.',
+          type: 'model_not_found',
+          param: { modelId: replyModel },
         },
       },
     })
@@ -374,14 +369,9 @@ test('uma falha HTTP no modelo de Resposta de texto configurado separadamente en
           tool_name: 'responder_texto',
         }),
       ])
-    expect(callSequence()).toEqual([
-      '⏳',
-      '/v1/responses',
-      '/v1/responses',
-      '❌',
-    ])
-    expect(calls.map(({ body }) => body.model).filter(Boolean)).toEqual([
-      'gpt-6-luna',
+    expect(callSequence()).toEqual(['⏳', gatewayPath, gatewayPath, '❌'])
+    expect(calls.map(({ model }) => model).filter(Boolean)).toEqual([
+      'openai/gpt-6-luna',
       replyModel,
     ])
     expect(calls[3]).toEqual(reaction(payload.data.Info.ID, '❌'))
@@ -391,8 +381,9 @@ test('uma falha HTTP no modelo de Resposta de texto configurado separadamente en
 })
 
 test('uma Resposta de texto vazia recebe ❌ sem enviar mensagem ao grupo', async () => {
-  decideAtOpenAI = () => openAIResponse({ name: 'responder_texto', input: {} })
-  replyAtOpenAI = () => openAITextResponse('  ')
+  decideAtGateway = () =>
+    gatewayToolResponse({ name: 'responder_texto', input: {} })
+  replyAtGateway = () => gatewayTextResponse('  ')
   const payload = requestDelivery('Por que o céu é azul?')
 
   expect((await deliver(payload)).status).toBe(200)
@@ -401,7 +392,7 @@ test('uma Resposta de texto vazia recebe ❌ sem enviar mensagem ao grupo', asyn
     .toEqual([
       expect.objectContaining({ state: 'completed', result: 'failed' }),
     ])
-  expect(callSequence()).toEqual(['⏳', '/v1/responses', '/v1/responses', '❌'])
+  expect(callSequence()).toEqual(['⏳', gatewayPath, gatewayPath, '❌'])
 })
 
 function cepCall(input: object) {
@@ -434,7 +425,7 @@ test('consulta o endereço pelo CEP e identifica a Intenção do Pedido uma vez 
   Object.assign(message.contextInfo, {
     quotedMessage: { conversation: 'Procure também o CEP 20040-020.' },
   })
-  decideAtOpenAI = () => openAIResponse(cepCall({ cep: '01001-000' }))
+  decideAtGateway = () => gatewayToolResponse(cepCall({ cep: '01001-000' }))
   lookupAtViaCep = () => pracaDaSe
 
   const response = await deliver(payload)
@@ -445,12 +436,15 @@ test('consulta o endereço pelo CEP e identifica a Intenção do Pedido uma vez 
     .toEqual([
       reaction(payload.data.Info.ID, '⏳'),
       {
-        path: '/v1/responses',
-        apiKey: 'Bearer chave-ficticia-openai',
+        path: gatewayPath,
+        apiKey: 'Bearer chave-ficticia-gateway',
+        model: 'openai/gpt-6-luna',
         body: expect.objectContaining({
-          model: 'gpt-6-luna',
-          tool_choice: 'required',
-          store: false,
+          toolChoice: { type: 'required' },
+          providerOptions: {
+            gateway: { only: ['openai'] },
+            openai: { store: false, parallelToolCalls: false },
+          },
           tools: expect.arrayContaining([
             expect.objectContaining({
               type: 'function',
@@ -471,7 +465,7 @@ test('consulta o endereço pelo CEP e identifica a Intenção do Pedido uma vez 
       },
       reaction(payload.data.Info.ID, '✅'),
     ])
-  const modelInput = JSON.stringify(calls[1]?.body.input)
+  const modelInput = JSON.stringify(calls[1]?.body.prompt)
   expect(modelInput).toContain(text)
   expect(modelInput).not.toMatch(/20040-020|quotedMessage|5511987654321/)
   expect(getServerLogs().join('\n')).toMatch(
@@ -483,8 +477,8 @@ test('busca CEPs pela UF, cidade e logradouro e apresenta as correspondências n
   const payload = requestDelivery(
     'Quais os CEPs da Praça da Sé em São Paulo, SP?',
   )
-  decideAtOpenAI = () =>
-    openAIResponse(
+  decideAtGateway = () =>
+    gatewayToolResponse(
       cepCall({
         tipo: 'por_endereco',
         uf: 'sp',
@@ -502,7 +496,7 @@ test('busca CEPs pela UF, cidade e logradouro e apresenta as correspondências n
     .poll(() => callSequence())
     .toEqual([
       '⏳',
-      '/v1/responses',
+      gatewayPath,
       '/ws/SP/S%C3%A3o%20Paulo/Pra%C3%A7a%20da%20S%C3%A9/json/',
       '/send/text',
       '✅',
@@ -543,12 +537,12 @@ test.each([
 ])(
   'orienta a corrigir os dados de "$text" sem consultar ViaCEP e recebe ✅',
   async ({ text, input, reply }) => {
-    decideAtOpenAI = () => openAIResponse(cepCall(input))
+    decideAtGateway = () => gatewayToolResponse(cepCall(input))
     expect((await deliver(requestDelivery(text))).status).toBe(200)
 
     await expect
       .poll(() => callSequence())
-      .toEqual(['⏳', '/v1/responses', '/send/text', '✅'])
+      .toEqual(['⏳', gatewayPath, '/send/text', '✅'])
     expect(calls[2]?.body.text).toMatch(reply)
   },
 )
@@ -574,13 +568,13 @@ test.each([
 ])(
   'informa que a consulta de "$text" não encontrou correspondências e recebe ✅',
   async ({ text, input, path, data }) => {
-    decideAtOpenAI = () => openAIResponse(cepCall(input))
+    decideAtGateway = () => gatewayToolResponse(cepCall(input))
     lookupAtViaCep = () => data
     expect((await deliver(requestDelivery(text))).status).toBe(200)
 
     await expect
       .poll(() => callSequence())
-      .toEqual(['⏳', '/v1/responses', path, '/send/text', '✅'])
+      .toEqual(['⏳', gatewayPath, path, '/send/text', '✅'])
     expect(calls[3]?.body.text).toMatch(/Não encontrei/)
   },
 )
@@ -617,25 +611,23 @@ test.each([
 ])(
   'orienta o grupo sobre "$text" sem executar uma consulta',
   async ({ text, toolCalls, reply }) => {
-    decideAtOpenAI = () => openAIResponse(...toolCalls)
+    decideAtGateway = () => gatewayToolResponse(...toolCalls)
     expect((await deliver(requestDelivery(text))).status).toBe(200)
 
     await expect
       .poll(() => callSequence())
-      .toEqual(['⏳', '/v1/responses', '/send/text', '✅'])
+      .toEqual(['⏳', gatewayPath, '/send/text', '✅'])
     expect(calls[2]?.body.text).toMatch(reply)
   },
 )
 
-test('falha HTTP da OpenAI termina com ❌ sem consulta nem nova chamada ao modelo', async () => {
-  decideAtOpenAI = () => ({
+test('falha HTTP do Vercel AI Gateway termina com ❌ sem consulta nem nova chamada ao modelo', async () => {
+  decideAtGateway = () => ({
     status: 429,
     body: {
       error: {
         message: 'Rate limit reached',
         type: 'rate_limit_exceeded',
-        code: 'rate_limit_exceeded',
-        param: null,
       },
     },
   })
@@ -652,15 +644,15 @@ test('falha HTTP da OpenAI termina com ❌ sem consulta nem nova chamada ao mode
         tool_name: null,
       }),
     ])
-  expect(callSequence()).toEqual(['⏳', '/v1/responses', '❌'])
+  expect(callSequence()).toEqual(['⏳', gatewayPath, '❌'])
 })
 
 test('o Pedido ao Astolfo com argumentos inválidos para a Ferramenta do Astolfo recebe ❌ sem consultar o ViaCEP', async () => {
-  decideAtOpenAI = () => openAIResponse(cepCall({ cep: 1001000 }))
+  decideAtGateway = () => gatewayToolResponse(cepCall({ cep: 1001000 }))
   const payload = requestDelivery('Consulte o CEP 01001-000.')
 
   expect((await deliver(payload)).status).toBe(200)
-  await expect.poll(() => callSequence()).toEqual(['⏳', '/v1/responses', '❌'])
+  await expect.poll(() => callSequence()).toEqual(['⏳', gatewayPath, '❌'])
 })
 
 test.each([
@@ -672,7 +664,7 @@ test.each([
   async ({ status, data }) => {
     viaCepStatus = status
     lookupAtViaCep = () => data
-    decideAtOpenAI = () => openAIResponse(cepCall({ cep: '01001-000' }))
+    decideAtGateway = () => gatewayToolResponse(cepCall({ cep: '01001-000' }))
     const payload = requestDelivery('Consulte o CEP 01001-000.')
 
     expect((await deliver(payload)).status).toBe(200)
@@ -688,7 +680,7 @@ test.each([
       ])
     expect(callSequence()).toEqual([
       '⏳',
-      '/v1/responses',
+      gatewayPath,
       '/ws/01001000/json/',
       '❌',
     ])
