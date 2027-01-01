@@ -78,7 +78,7 @@ function getGroupLid(groupData: unknown, phone: string) {
   }
 }
 
-export function getMentionRequest(
+export function getBareMentionRequest(
   body: Record<string, unknown>,
   config: EvolutionConfig,
 ): MentionRequest | undefined {

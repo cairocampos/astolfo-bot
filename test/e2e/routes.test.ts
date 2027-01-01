@@ -6,6 +6,7 @@ import { databasePool } from '../../server/database/pool'
 await setup({
   build: false,
   dev: false,
+  env: { NUXT_EVOLUTION_WEBHOOK_ENABLED: 'false' },
   nuxtConfig: {
     nitro: {
       output: {

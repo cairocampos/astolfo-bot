@@ -78,6 +78,10 @@ export async function withNextAstolfoRequest(
   await prepareSchema()
   const client = await databasePool.connect()
   let discardConnection = false
+  const onConnectionError = () => {
+    discardConnection = true
+  }
+  client.on('error', onConnectionError)
 
   try {
     // Um worker por vez no piloto. Ao morrer o processo, o PostgreSQL libera a sessão.
@@ -110,6 +114,7 @@ export async function withNextAstolfoRequest(
     discardConnection = true
     throw error
   } finally {
+    client.off('error', onConnectionError)
     client.release(discardConnection)
   }
 }

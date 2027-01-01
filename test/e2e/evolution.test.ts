@@ -149,7 +149,7 @@ function reaction(id: string, emoji: string, participant = sender) {
   }
 }
 
-test('uma menção sem pedido recebe os dois exemplos entre ⏳ e ✅ no mesmo grupo', async () => {
+test('um Pedido ao Astolfo só com a menção recebe os dois exemplos entre ⏳ e ✅ no mesmo grupo', async () => {
   const payload = delivery()
   const response = await deliver(payload)
 
@@ -295,7 +295,7 @@ test('entregas de outra instância ou sem o token correto são rejeitadas antes 
   expect(calls).toEqual([])
 })
 
-test('eventos sem uma menção nativa ao Astolfo no texto atual do grupo ficam sem interação', async () => {
+test('entregas fora do fluxo de ajuda ficam sem interação', async () => {
   const payload = delivery()
   const { Info, Message } = payload.data
   const textMessage = Message.extendedTextMessage
