@@ -72,23 +72,30 @@ Para parar os serviços, use `docker compose -f compose.evolution.yaml --env-fil
 
 #### Webhook do Evolution GO
 
-O Compose habilita o webhook de diagnóstico. O Evolution GO acessa o Nuxt pelo nome `nuxt` na rede compartilhada.
+O Compose habilita o webhook e o processamento de pedidos em segundo plano no Nuxt. Os dois serviços se comunicam na rede compartilhada pelos nomes `nuxt` e `evolution-go`.
 
-Depois de ativar a licença no painel, selecione ou crie uma instância de teste. Com o token dessa instância em `EVOLUTION_INSTANCE_TOKEN`, configure a URL do webhook e a assinatura `MESSAGE` ao conectar:
+Depois de ativar a licença no painel, selecione ou crie uma instância de teste. Adicione o identificador e o token da instância e o JID do número pareado ao arquivo local `.env.development`. Os valores abaixo são exemplos.
+
+```dotenv
+NUXT_EVOLUTION_INSTANCE_ID=id-da-instancia-de-teste
+NUXT_EVOLUTION_INSTANCE_TOKEN=token-da-instancia-de-teste
+NUXT_EVOLUTION_BOT_PHONE_JID=5511987654321@s.whatsapp.net
+```
+
+O Nuxt pode obter o `@lid` do Astolfo pelos dados de participantes do grupo enviados pelo Evolution GO. Se esses dados estiverem indisponíveis, configure `NUXT_EVOLUTION_BOT_LID` com o LID do número pareado. A rota `POST /group/info` do Evolution GO, com o campo `groupJID`, retorna os participantes com os campos `PhoneNumber` e `LID`.
+
+Suba o Nuxt com os novos parâmetros. Com o mesmo token em `EVOLUTION_INSTANCE_TOKEN` no terminal, configure a URL do webhook e a assinatura `MESSAGE` ao conectar.
 
 ```sh
+docker compose up -d --build --wait nuxt
 curl --fail-with-body http://127.0.0.1:4400/instance/connect \
   -H "apikey: ${EVOLUTION_INSTANCE_TOKEN:?Defina o token da instância de teste}" \
   -H 'Content-Type: application/json' \
   --data '{"webhookUrl":"http://nuxt:3000/api/v1/webhooks/evolution","subscribe":["MESSAGE"]}'
 ```
 
-Conclua o pareamento pelo painel se for necessário e envie uma mensagem para um grupo de teste do qual o número pareado participa. O Nuxt responde `200` com `{"received":true}`. A saída de `docker compose logs -f nuxt` mostra uma linha `[Evolution GO]` por entrega, com credenciais como `instanceToken` ocultas. Se reiniciar o Evolution GO, reconecte a instância pelo painel para retomar as entregas. [Guia oficial de webhooks](https://github.com/evolution-foundation/evolution-go/blob/0.7.3/docs/wiki/recursos-avancados/events-system.md#webhook).
+Conclua o pareamento pelo painel se for necessário. No grupo de teste, use a menção do WhatsApp para marcar o Astolfo e envie a mensagem só com a menção. O bot reage com ⏳, publica exemplos de Consulta de CEP e Resposta de texto e reage com ✅ após o aceite do envio. Se reiniciar o Evolution GO, reconecte a instância pelo painel para retomar as entregas. [Guia oficial de webhooks](https://github.com/evolution-foundation/evolution-go/blob/0.7.3/docs/wiki/recursos-avancados/events-system.md#webhook).
 
-Também é possível verificar a rota localmente com um evento fictício:
+O Nuxt responde `200` com `{"received":true}` após registrar um pedido elegível no PostgreSQL. Entregas válidas sem pedido também recebem `200`. Um identificador ou token divergente recebe `401`. Se a configuração do webhook estiver incompleta ou o PostgreSQL não puder registrar o pedido, a rota responde `503`.
 
-```sh
-curl --fail-with-body http://127.0.0.1:3000/api/v1/webhooks/evolution \
-  -H 'Content-Type: application/json' \
-  --data '{"event":"Message","instanceName":"astolfo-teste","instanceToken":"ficticio","data":{"Message":{"conversation":"Olá, Astolfo!"}}}'
-```
+Os logs em `docker compose logs -f nuxt` registram o identificador do pedido, a duração e o resultado do processamento. O PostgreSQL remove o texto quando o resultado é registrado. Em caso de rejeição do envio ou de resultado incerto, o bot tenta reagir com ❌. Quando o envio fica incerto, o pedido é encerrado sem uma segunda tentativa de resposta. Se a reação final falhar, só ela será repetida.
