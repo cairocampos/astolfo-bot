@@ -1,0 +1,57 @@
+name: astolfo-bot-evolution
+
+services:
+  evolution-go:
+    image: evoapicloud/evolution-go:0.7.3
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:4400:4000'
+    environment:
+      SERVER_PORT: '4000'
+      GLOBAL_API_KEY: '${EVOLUTION_GLOBAL_API_KEY:?Defina EVOLUTION_GLOBAL_API_KEY em .env.evolution}'
+      POSTGRES_AUTH_DB: 'postgresql://evolution:${EVOLUTION_POSTGRES_PASSWORD:?Defina EVOLUTION_POSTGRES_PASSWORD em .env.evolution}@database:5432/evogo_auth?sslmode=disable'
+      POSTGRES_USERS_DB: 'postgresql://evolution:${EVOLUTION_POSTGRES_PASSWORD:?Defina EVOLUTION_POSTGRES_PASSWORD em .env.evolution}@database:5432/evogo_users?sslmode=disable'
+      DATABASE_SAVE_MESSAGES: 'false'
+      CONNECT_ON_STARTUP: 'false'
+      LOGTYPE: console
+    volumes:
+      - evolution_data:/app/dbdata
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:4000/server/ok']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  database:
+    image: postgres:19.0
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: '${EVOLUTION_POSTGRES_PASSWORD:?Defina EVOLUTION_POSTGRES_PASSWORD em .env.evolution}'
+      POSTGRES_DB: evogo_users
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./docker/evolution/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'pg_isready',
+          '-h',
+          '127.0.0.1',
+          '-U',
+          'evolution',
+          '-d',
+          'evogo_users',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  evolution_data:
+  postgres_data:

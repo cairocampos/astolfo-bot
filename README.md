@@ -39,3 +39,22 @@ Inicie o PostgreSQL 19.0 com `docker compose up -d --wait`. O banco `astolfo_bot
 Quando `DATABASE_URL` está definida, a aplicação usa essa URL em vez de `PGHOST` e das variáveis `POSTGRES_*`. Para o Preview da Vercel, use a URL fornecida pela Neon. O `pg` ativa SSL com verificação do certificado por padrão para a URL e respeita os parâmetros SSL nela definidos. Em uma URL para PostgreSQL local sem TLS, use `sslmode=disable`.
 
 `GET /api/v1/status` retorna `timestamp` em UTC, em formato ISO 8601, e `database` com `version`, `maxConnections` e `openConnections`. A contagem inclui todas as conexões de clientes abertas na instância, inclusive as ociosas.
+
+### Evolution GO local
+
+O Evolution GO 0.7.3 roda em um projeto Docker Compose separado, com PostgreSQL próprio para os bancos `evogo_auth` e `evogo_users`. Na primeira instalação, gere o `.env.evolution` na raiz do repositório. O Git ignora esse arquivo.
+
+```sh
+(
+  umask 077
+  set -C
+  printf 'EVOLUTION_GLOBAL_API_KEY=%s\nEVOLUTION_POSTGRES_PASSWORD=%s\n' \
+    "$(openssl rand -hex 32)" "$(openssl rand -hex 24)" > .env.evolution
+)
+docker compose -f compose.evolution.yaml --env-file .env.evolution up -d --wait
+curl --fail http://127.0.0.1:4400/server/ok
+```
+
+O painel fica em [http://127.0.0.1:4400/manager/login](http://127.0.0.1:4400/manager/login). Use a chave `EVOLUTION_GLOBAL_API_KEY` no painel. As operações da API exigem ativação de licença. [Instalação oficial com Docker](https://github.com/evolution-foundation/evolution-go/blob/main/docs/wiki/fundamentos/installation.md) · [Ativação da licença](https://github.com/evolution-foundation/evolution-go#license-activation).
+
+Para parar os serviços, use `docker compose -f compose.evolution.yaml --env-file .env.evolution stop`.
