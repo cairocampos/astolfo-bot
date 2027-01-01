@@ -8,6 +8,7 @@ services:
       PORT: '3000'
       PGHOST: postgres
       NUXT_EVOLUTION_WEBHOOK_ENABLED: 'true'
+      NUXT_EVOLUTION_BASE_URL: 'http://evolution-go:4000'
     ports:
       - '127.0.0.1:3000:3000'
     depends_on:

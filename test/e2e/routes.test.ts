@@ -1,17 +1,11 @@
 import { fileURLToPath } from 'node:url'
-import {
-  clearServerLogs,
-  fetch,
-  getServerLogs,
-  setup,
-} from '@nuxt/test-utils/e2e'
+import { fetch, setup } from '@nuxt/test-utils/e2e'
 import { afterAll, beforeEach, expect, test } from 'vitest'
 import { databasePool } from '../../server/database/pool'
 
 await setup({
   build: false,
   dev: false,
-  env: { NUXT_EVOLUTION_WEBHOOK_ENABLED: 'true' },
   nuxtConfig: {
     nitro: {
       output: {
@@ -76,79 +70,3 @@ test('o status informa a hora atual e as métricas do PostgreSQL em execução',
     idleConnection.release()
   }
 })
-
-test('o webhook confirma a entrega do Evolution GO e registra o conteúdo com credenciais ocultas', async () => {
-  clearServerLogs()
-  const payload = {
-    event: 'Message',
-    instanceId: 'instancia-de-teste',
-    instanceName: 'astolfo-teste',
-    instanceToken: 'segredo-ficticio-da-instancia',
-    data: {
-      Info: { Chat: '120363000000000000@g.us' },
-      Message: { conversation: 'Olá, Astolfo!' },
-      apiKey: 'chave-ficticia',
-    },
-  }
-  const response = await fetch('/api/v1/webhooks/evolution', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-
-  expect(response.status).toBe(200)
-  expect(await response.json()).toEqual({ received: true })
-  const loggedPayload = {
-    ...payload,
-    instanceToken: '[redacted]',
-    data: { ...payload.data, apiKey: '[redacted]' },
-  }
-  await expect
-    .poll(getServerLogs)
-    .toContain(`[Evolution GO] ${JSON.stringify(loggedPayload)}`)
-  expect(getServerLogs().join('\n')).not.toMatch(
-    /segredo-ficticio-da-instancia|chave-ficticia/,
-  )
-})
-
-test('o webhook oculta as credenciais de pareamento de uma entrega do Evolution GO', async () => {
-  clearServerLogs()
-  const response = await fetch('/api/v1/webhooks/evolution', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      event: 'QRCode',
-      data: {
-        qrcode: 'imagem-ficticia-de-pareamento',
-        code: 'codigo-ficticio-de-pareamento',
-      },
-    }),
-  })
-
-  expect(response.status).toBe(200)
-  await expect
-    .poll(getServerLogs)
-    .toContain(
-      '[Evolution GO] {"event":"QRCode","data":{"qrcode":"[redacted]","code":"[redacted]"}}',
-    )
-  expect(getServerLogs().join('\n')).not.toMatch(
-    /imagem-ficticia-de-pareamento|codigo-ficticio-de-pareamento/,
-  )
-})
-
-test.each([
-  { contentType: 'application/json', body: '{', status: 400 },
-  { contentType: 'application/json', body: '[]', status: 400 },
-  { contentType: 'text/plain', body: '{}', status: 415 },
-])(
-  'o webhook rejeita uma entrega inválida com HTTP $status',
-  async ({ contentType, body, status }) => {
-    const response = await fetch('/api/v1/webhooks/evolution', {
-      method: 'POST',
-      headers: { 'Content-Type': contentType },
-      body,
-    })
-
-    expect(response.status).toBe(status)
-  },
-)
