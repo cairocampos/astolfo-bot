@@ -13,6 +13,7 @@ export default defineNuxtConfig({
     openaiApiKey: '',
     openaiBaseUrl: 'https://api.openai.com/v1',
     openaiIntentModel: 'gpt-6-luna',
+    openaiReplyModel: 'gpt-6.1-terra',
     openaiRequestTimeoutMs: 15000,
     viaCepBaseUrl: 'https://viacep.com.br',
     viaCepRequestTimeoutMs: 5000,

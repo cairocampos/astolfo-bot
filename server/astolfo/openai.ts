@@ -3,17 +3,19 @@ import { generateText, stepCountIs } from 'ai'
 import {
   intentInstructions,
   intentTools,
+  type GenerateTextReply,
   type IdentifyRequestIntent,
 } from './requests'
 
-export function createOpenAIIntentClassifier(
+export function createOpenAIModels(
   config: ReturnType<typeof useRuntimeConfig>,
-): IdentifyRequestIntent {
+) {
   const openai = createOpenAI({
     apiKey: config.openaiApiKey,
     baseURL: config.openaiBaseUrl,
   })
-  const model = openai.responses(config.openaiIntentModel)
+  const intentModel = openai.responses(config.openaiIntentModel)
+  const replyModel = openai.responses(config.openaiReplyModel)
   const tools = Object.fromEntries(
     Object.entries(intentTools).map(([name, definition]) => [
       name,
@@ -21,16 +23,22 @@ export function createOpenAIIntentClassifier(
     ]),
   )
 
-  return async (text) => {
+  function requestOptions() {
     if (!config.openaiApiKey) throw new Error('Chave da OpenAI ausente')
 
+    return {
+      maxRetries: 0,
+      abortSignal: AbortSignal.timeout(config.openaiRequestTimeoutMs),
+    }
+  }
+
+  const identifyIntent: IdentifyRequestIntent = async (text) => {
     const { toolCalls } = await generateText({
-      model,
+      ...requestOptions(),
+      model: intentModel,
       tools,
       toolChoice: 'required',
       stopWhen: stepCountIs(1),
-      maxRetries: 0,
-      abortSignal: AbortSignal.timeout(config.openaiRequestTimeoutMs),
       providerOptions: {
         openai: {
           store: false,
@@ -44,4 +52,18 @@ export function createOpenAIIntentClassifier(
     })
     return toolCalls
   }
+
+  const generateTextReply: GenerateTextReply = async (requestText) => {
+    const { text, finishReason } = await generateText({
+      ...requestOptions(),
+      model: replyModel,
+      providerOptions: { openai: { store: false, reasoningEffort: 'low' } },
+      system:
+        'Você é o Astolfo. Responda em português do Brasil usando somente o pedido atual como contexto da conversa. Seja direto e, se faltar contexto para responder, peça esclarecimentos.',
+      prompt: requestText,
+    })
+    return finishReason === 'stop' ? text.trim() || null : null
+  }
+
+  return { identifyIntent, generateTextReply }
 }

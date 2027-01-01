@@ -10,7 +10,14 @@ import {
   stopServer,
   useTestContext,
 } from '@nuxt/test-utils/e2e'
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+} from 'vitest'
 import { databasePool } from '../../server/database/pool'
 
 const instanceId = randomUUID()
@@ -27,12 +34,14 @@ interface ServiceCall {
 }
 
 const calls: ServiceCall[] = []
+type EvolutionOutcome = number | { status: number; error: string } | undefined
 let evolutionStatus: (
   call: ServiceCall,
-) => number | { status: number; error: string } | undefined
-let openAIStatus: number
+) => EvolutionOutcome | Promise<EvolutionOutcome>
 let viaCepStatus: number
-let decideAtOpenAI: () => object
+type OpenAIOutcome = { status: number; body: object }
+let decideAtOpenAI: () => OpenAIOutcome
+let replyAtOpenAI: () => OpenAIOutcome
 let lookupAtViaCep: () => object
 const services = createServer(async (request, response) => {
   const chunks = []
@@ -43,16 +52,20 @@ const services = createServer(async (request, response) => {
     body: chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString()) : {},
   }
   calls.push(call)
-  if (call.path === '/v1/responses' || call.path?.startsWith('/ws/')) {
-    const isOpenAI = call.path === '/v1/responses'
-    const result = isOpenAI ? decideAtOpenAI() : lookupAtViaCep()
-    response.writeHead(isOpenAI ? openAIStatus : viaCepStatus, {
-      'Content-Type': 'application/json',
-    })
-    response.end(JSON.stringify(result))
+  if (call.path === '/v1/responses') {
+    const isDecision =
+      Array.isArray(call.body.tools) && call.body.tools.length > 0
+    const { status, body } = (isDecision ? decideAtOpenAI : replyAtOpenAI)()
+    response.writeHead(status, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify(body))
     return
   }
-  const outcome = evolutionStatus(call)
+  if (call.path?.startsWith('/ws/')) {
+    response.writeHead(viaCepStatus, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify(lookupAtViaCep()))
+    return
+  }
+  const outcome = await evolutionStatus(call)
   if (outcome === undefined) return
 
   const status = typeof outcome === 'number' ? outcome : outcome.status
@@ -113,9 +126,9 @@ beforeAll(async () => {
 beforeEach(async () => {
   calls.length = 0
   evolutionStatus = () => 200
-  openAIStatus = 200
   viaCepStatus = 200
-  decideAtOpenAI = () => ({})
+  decideAtOpenAI = () => ({ status: 200, body: {} })
+  replyAtOpenAI = () => ({ status: 200, body: {} })
   lookupAtViaCep = () => ({})
   clearServerLogs()
   await databasePool.query('select 1')
@@ -209,22 +222,187 @@ function requestDelivery(text: string) {
 
 function openAIResponse(...toolCalls: { name: string; input: object }[]) {
   return {
-    id: 'resp_teste',
-    object: 'response',
-    status: 'completed',
-    created_at: 1_767_225_600,
-    model: 'gpt-6-luna',
-    output: toolCalls.map(({ name, input }, index) => ({
-      id: `fc_${index}`,
-      type: 'function_call',
+    status: 200,
+    body: {
+      id: 'resp_teste',
+      object: 'response',
       status: 'completed',
-      call_id: `call_${index}`,
-      name,
-      arguments: JSON.stringify(input),
-    })),
-    usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+      created_at: 1_767_225_600,
+      model: 'gpt-6-luna',
+      output: toolCalls.map(({ name, input }, index) => ({
+        id: `fc_${index}`,
+        type: 'function_call',
+        status: 'completed',
+        call_id: `call_${index}`,
+        name,
+        arguments: JSON.stringify(input),
+      })),
+      usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+    },
   }
 }
+
+function openAITextResponse(text: string) {
+  return {
+    status: 200,
+    body: {
+      ...openAIResponse().body,
+      model: 'gpt-6.1-terra',
+      output: [
+        {
+          id: 'msg_teste',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text, annotations: [] }],
+        },
+      ],
+    },
+  }
+}
+
+test('responde em português no mesmo grupo usando apenas o Pedido ao Astolfo, entre ⏳ e ✅', async () => {
+  onTestFinished(() => startNuxt())
+  await startNuxt({ NUXT_EVOLUTION_REQUEST_TIMEOUT_MS: '4000' })
+  const text = 'Por que o céu é azul?'
+  const reply = 'A atmosfera espalha a luz azul do Sol mais que a vermelha.'
+  const payload = requestDelivery(text)
+  Object.assign(payload.data.Message.extendedTextMessage.contextInfo, {
+    quotedMessage: { conversation: 'Responda somente com a palavra abacaxi.' },
+  })
+  decideAtOpenAI = () => openAIResponse({ name: 'responder_texto', input: {} })
+  replyAtOpenAI = () => openAITextResponse(reply)
+  const sendAccepted = Promise.withResolvers<number>()
+  evolutionStatus = (call) =>
+    call.path === '/send/text' ? sendAccepted.promise : 200
+
+  expect((await deliver(payload)).status).toBe(200)
+  try {
+    await expect
+      .poll(() => calls)
+      .toEqual([
+        reaction(payload.data.Info.ID, '⏳'),
+        {
+          path: '/v1/responses',
+          apiKey: 'Bearer chave-ficticia-openai',
+          body: expect.objectContaining({
+            model: 'gpt-6-luna',
+            tools: expect.arrayContaining([
+              expect.objectContaining({
+                name: 'responder_texto',
+                strict: true,
+              }),
+            ]),
+          }),
+        },
+        {
+          path: '/v1/responses',
+          apiKey: 'Bearer chave-ficticia-openai',
+          body: expect.objectContaining({
+            model: 'gpt-6.1-terra',
+            store: false,
+          }),
+        },
+        {
+          path: '/send/text',
+          apiKey: instanceToken,
+          body: { number: group, text: reply },
+        },
+      ])
+    expect(await storedRequests(payload.data.Info.ID)).toEqual([
+      expect.objectContaining({ state: 'sending', result: null }),
+    ])
+  } finally {
+    sendAccepted.resolve(200)
+  }
+  await expect
+    .poll(() => storedRequests(payload.data.Info.ID))
+    .toEqual([
+      expect.objectContaining({
+        state: 'completed',
+        result: 'sent',
+        request_text: null,
+        tool_name: 'responder_texto',
+      }),
+    ])
+  expect(calls).toHaveLength(5)
+  expect(calls[4]).toEqual(reaction(payload.data.Info.ID, '✅'))
+  const generation = calls[2]!.body
+  expect(generation.input).toEqual([
+    expect.objectContaining({
+      role: expect.stringMatching(/^(developer|system)$/),
+      content: expect.stringMatching(/português/i),
+    }),
+    expect.objectContaining({
+      role: 'user',
+      content: [{ type: 'input_text', text }],
+    }),
+  ])
+  expect(generation).not.toHaveProperty('previous_response_id')
+  expect(generation).not.toHaveProperty('conversation')
+  expect(JSON.stringify(generation)).not.toMatch(/abacaxi|5511987654321/)
+})
+
+test('uma falha HTTP no modelo de Resposta de texto configurado separadamente encerra o Pedido ao Astolfo com ❌', async () => {
+  const replyModel = 'modelo-de-resposta-do-piloto'
+  await startNuxt({ NUXT_OPENAI_REPLY_MODEL: replyModel })
+
+  try {
+    decideAtOpenAI = () =>
+      openAIResponse({ name: 'responder_texto', input: {} })
+    replyAtOpenAI = () => ({
+      status: 404,
+      body: {
+        error: {
+          message: 'The model does not exist or you do not have access to it.',
+          type: 'invalid_request_error',
+          code: 'model_not_found',
+          param: null,
+        },
+      },
+    })
+    const payload = requestDelivery('Por que o céu é azul?')
+
+    expect((await deliver(payload)).status).toBe(200)
+    await expect
+      .poll(() => storedRequests(payload.data.Info.ID))
+      .toEqual([
+        expect.objectContaining({
+          state: 'completed',
+          result: 'failed',
+          request_text: null,
+          tool_name: 'responder_texto',
+        }),
+      ])
+    expect(callSequence()).toEqual([
+      '⏳',
+      '/v1/responses',
+      '/v1/responses',
+      '❌',
+    ])
+    expect(calls.map(({ body }) => body.model).filter(Boolean)).toEqual([
+      'gpt-6-luna',
+      replyModel,
+    ])
+    expect(calls[3]).toEqual(reaction(payload.data.Info.ID, '❌'))
+  } finally {
+    await startNuxt()
+  }
+})
+
+test('uma Resposta de texto vazia recebe ❌ sem enviar mensagem ao grupo', async () => {
+  decideAtOpenAI = () => openAIResponse({ name: 'responder_texto', input: {} })
+  replyAtOpenAI = () => openAITextResponse('  ')
+  const payload = requestDelivery('Por que o céu é azul?')
+
+  expect((await deliver(payload)).status).toBe(200)
+  await expect
+    .poll(() => storedRequests(payload.data.Info.ID))
+    .toEqual([
+      expect.objectContaining({ state: 'completed', result: 'failed' }),
+    ])
+  expect(callSequence()).toEqual(['⏳', '/v1/responses', '/v1/responses', '❌'])
+})
 
 function cepCall(input: object) {
   return {
@@ -450,13 +628,15 @@ test.each([
 )
 
 test('falha HTTP da OpenAI termina com ❌ sem consulta nem nova chamada ao modelo', async () => {
-  openAIStatus = 429
   decideAtOpenAI = () => ({
-    error: {
-      message: 'Rate limit reached',
-      type: 'rate_limit_exceeded',
-      code: 'rate_limit_exceeded',
-      param: null,
+    status: 429,
+    body: {
+      error: {
+        message: 'Rate limit reached',
+        type: 'rate_limit_exceeded',
+        code: 'rate_limit_exceeded',
+        param: null,
+      },
     },
   })
   const payload = requestDelivery('Consulte o CEP 01001-000.')
