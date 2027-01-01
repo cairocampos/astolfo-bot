@@ -9,15 +9,23 @@ const guidanceTool = {
   }),
 }
 
+const textReplyTool = {
+  description:
+    'Responde a uma pergunta geral ou a um pedido de conteúdo em texto usando a mensagem atual.',
+  inputSchema: z.strictObject({}),
+}
+
 export const intentTools = {
   consultar_cep: cepTool,
+  responder_texto: textReplyTool,
   orientar_pedido: guidanceTool,
 }
 
 export const intentInstructions = [
   'Identifique a Intenção do Pedido ao Astolfo usando somente a mensagem atual. Retorne uma chamada de ferramenta com os dados da mensagem, sem inventar valores.',
   'Para vários pedidos independentes, use orientar_pedido com varios_pedidos, mesmo se um deles estiver fora do escopo. Buscar vários CEPs para um único logradouro é um só pedido.',
-  'Para um pedido de CEP incompleto, use consultar_cep e indique a direção quando souber. Para perguntas gerais e outras capacidades ainda indisponíveis, use orientar_pedido com fora_do_escopo. Se não houver um pedido claro, use sem_pedido_claro.',
+  'Para um pedido de CEP incompleto, use consultar_cep e indique a direção quando souber. Para perguntas gerais e pedidos que podem ser atendidos com texto, use responder_texto sem argumentos.',
+  'Para capacidades indisponíveis, como criar figurinhas ou enviar imagens, use orientar_pedido com fora_do_escopo. Se não houver um pedido claro, use sem_pedido_claro.',
 ].join('\n')
 
 export type IdentifyRequestIntent = (text: string) => Promise<
@@ -26,6 +34,8 @@ export type IdentifyRequestIntent = (text: string) => Promise<
     input: unknown
   }[]
 >
+
+export type GenerateTextReply = (text: string) => Promise<string | null>
 
 const help = [
   'Oi! Marque o Astolfo e escreva o que você quer pedir. Por exemplo:',
@@ -37,7 +47,7 @@ const guidance = {
   varios_pedidos:
     'Escolha um pedido por mensagem e marque o Astolfo de novo para eu atender.',
   fora_do_escopo:
-    'Já posso ajudar com Consulta de CEP. A Resposta de texto para perguntas gerais será habilitada na próxima etapa do piloto.',
+    'Posso ajudar com Consulta de CEP e Resposta de texto para perguntas gerais.',
   sem_pedido_claro: help,
 }
 
@@ -48,6 +58,7 @@ interface RequestReply {
 
 export function createRequestResponder(
   identifyIntent: IdentifyRequestIntent,
+  generateTextReply: GenerateTextReply,
   baseUrl: string,
   timeoutMs: number,
 ) {
@@ -75,6 +86,13 @@ export function createRequestResponder(
       return input.success
         ? { text: guidance[input.data.motivo], toolName: null }
         : failed
+    }
+    if (call?.toolName === 'responder_texto') {
+      const input = textReplyTool.inputSchema.safeParse(call.input)
+      const reply = input.success
+        ? await generateTextReply(text).catch(() => null)
+        : null
+      return { text: reply, toolName: call.toolName }
     }
     if (call?.toolName !== 'consultar_cep') return failed
 
