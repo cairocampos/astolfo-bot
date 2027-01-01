@@ -27,6 +27,7 @@ const botPhone = '5511987654321'
 const botLid = '12345678901234'
 const sender = '5511999999999@s.whatsapp.net'
 const gatewayPath = '/v4/ai/language-model'
+const nanoModel = 'openai/gpt-5-nano'
 
 interface ServiceCall {
   path: string | undefined
@@ -280,8 +281,12 @@ test('responde em português no mesmo grupo usando apenas o Pedido ao Astolfo, e
         {
           path: gatewayPath,
           apiKey: 'Bearer chave-ficticia-gateway',
-          model: 'openai/gpt-6-luna',
+          model: nanoModel,
           body: expect.objectContaining({
+            providerOptions: {
+              gateway: { only: ['azure'] },
+              azure: { store: false, parallelToolCalls: false },
+            },
             tools: expect.arrayContaining([
               expect.objectContaining({
                 name: 'responder_texto',
@@ -293,11 +298,11 @@ test('responde em português no mesmo grupo usando apenas o Pedido ao Astolfo, e
         {
           path: gatewayPath,
           apiKey: 'Bearer chave-ficticia-gateway',
-          model: 'openai/gpt-6.1-terra',
+          model: nanoModel,
           body: expect.objectContaining({
             providerOptions: {
-              gateway: { only: ['openai'] },
-              openai: { store: false },
+              gateway: { only: ['azure'] },
+              azure: { store: false },
             },
           }),
         },
@@ -371,9 +376,13 @@ test('uma falha HTTP no modelo de Resposta de texto configurado separadamente en
       ])
     expect(callSequence()).toEqual(['⏳', gatewayPath, gatewayPath, '❌'])
     expect(calls.map(({ model }) => model).filter(Boolean)).toEqual([
-      'openai/gpt-6-luna',
+      nanoModel,
       replyModel,
     ])
+    expect(calls[2]?.body.providerOptions).toEqual({
+      gateway: { only: ['openai'] },
+      openai: { store: false },
+    })
     expect(calls[3]).toEqual(reaction(payload.data.Info.ID, '❌'))
   } finally {
     await startNuxt()
@@ -438,12 +447,12 @@ test('consulta o endereço pelo CEP e identifica a Intenção do Pedido uma vez 
       {
         path: gatewayPath,
         apiKey: 'Bearer chave-ficticia-gateway',
-        model: 'openai/gpt-6-luna',
+        model: nanoModel,
         body: expect.objectContaining({
           toolChoice: { type: 'required' },
           providerOptions: {
-            gateway: { only: ['openai'] },
-            openai: { store: false, parallelToolCalls: false },
+            gateway: { only: ['azure'] },
+            azure: { store: false, parallelToolCalls: false },
           },
           tools: expect.arrayContaining([
             expect.objectContaining({
