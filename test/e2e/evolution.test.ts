@@ -27,7 +27,9 @@ interface EvolutionCall {
 }
 
 const calls: EvolutionCall[] = []
-let evolutionStatus: (call: EvolutionCall) => number | undefined
+let evolutionStatus: (
+  call: EvolutionCall,
+) => number | { status: number; error: string } | undefined
 const evolution = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
@@ -37,15 +39,20 @@ const evolution = createServer(async (request, response) => {
     body: JSON.parse(Buffer.concat(chunks).toString()),
   }
   calls.push(call)
-  const status = evolutionStatus(call)
-  if (status === undefined) return
+  const outcome = evolutionStatus(call)
+  if (outcome === undefined) return
 
+  const status = typeof outcome === 'number' ? outcome : outcome.status
+  const error =
+    typeof outcome === 'number'
+      ? 'falha simulada pelo Evolution'
+      : outcome.error
   response.writeHead(status, { 'Content-Type': 'application/json' })
   response.end(
     JSON.stringify(
       status === 200
         ? { message: 'success', data: { Info: { ID: 'OUT' } } }
-        : { error: 'falha simulada pelo Evolution' },
+        : { error },
     ),
   )
 })
@@ -404,27 +411,40 @@ test.each([
   },
 )
 
-test('uma rejeição definitiva do envio recebe ❌ e o texto é removido', async () => {
-  evolutionStatus = (call) => (call.path === '/send/text' ? 400 : 200)
-  const payload = delivery()
-  const { ID: messageId } = payload.data.Info
+test.each([
+  { status: 400, error: 'message body is required', result: 'failed' },
+  { status: 500, error: 'instance not found', result: 'failed' },
+  { status: 500, error: 'no active session found', result: 'failed' },
+  {
+    status: 500,
+    error: 'timed out waiting for message send response',
+    result: 'uncertain',
+  },
+])(
+  'um envio com resposta HTTP $status ($error) termina como $result e recebe ❌',
+  async ({ status, error, result }) => {
+    evolutionStatus = (call) =>
+      call.path === '/send/text' ? { status, error } : 200
+    const payload = delivery()
+    const { ID: messageId } = payload.data.Info
 
-  expect((await deliver(payload)).status).toBe(200)
-  await expect
-    .poll(() => storedRequests(messageId))
-    .toEqual([
-      expect.objectContaining({
-        state: 'completed',
-        result: 'failed',
-        request_text: null,
-      }),
+    expect((await deliver(payload)).status).toBe(200)
+    await expect
+      .poll(() => storedRequests(messageId))
+      .toEqual([
+        expect.objectContaining({
+          state: 'completed',
+          result,
+          request_text: null,
+        }),
+      ])
+    expect(calls.map(({ path, body }) => body.reaction ?? path)).toEqual([
+      '⏳',
+      '/send/text',
+      '❌',
     ])
-  expect(calls.map(({ path, body }) => body.reaction ?? path)).toEqual([
-    '⏳',
-    '/send/text',
-    '❌',
-  ])
-})
+  },
+)
 
 test('um envio sem resposta HTTP termina incerto e uma reentrega não envia outro texto', async () => {
   evolutionStatus = (call) => (call.path === '/send/text' ? undefined : 200)

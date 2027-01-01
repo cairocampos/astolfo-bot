@@ -166,13 +166,23 @@ export function createEvolutionClient(config: EvolutionConfig) {
         signal: AbortSignal.timeout(config.requestTimeoutMs),
       })
 
-      if (response.ok) {
+      if (response.ok || response.status === 500) {
         const result = asRecord(await response.json())
-        return result?.message === 'success' ? 'sent' : 'uncertain'
+        if (response.ok) {
+          return result?.message === 'success' ? 'sent' : 'uncertain'
+        }
+
+        // Estes erros do Evolution GO 0.7.3 ocorrem antes do envio ao WhatsApp.
+        if (
+          result?.error === 'instance not found' ||
+          result?.error === 'no active session found'
+        ) {
+          return 'failed'
+        }
+        return 'uncertain'
       }
 
       await response.body?.cancel()
-      // O Evolution também retorna 500 para erros ocorridos durante o envio ao WhatsApp.
       return response.status >= 400 &&
         response.status < 500 &&
         response.status !== 408
