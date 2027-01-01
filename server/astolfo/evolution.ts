@@ -78,7 +78,7 @@ function getGroupLid(groupData: unknown, phone: string) {
   }
 }
 
-export function getBareMentionRequest(
+export function getMentionRequest(
   body: Record<string, unknown>,
   config: EvolutionConfig,
 ): MentionRequest | undefined {
@@ -132,21 +132,18 @@ export function getBareMentionRequest(
   const text = message?.text
   if (typeof text !== 'string' || !text.trim()) return
 
-  const botTags = new Set([...botJids].map((jid) => `@${jid.split('@')[0]}`))
-  if (
-    !text
-      .trim()
-      .split(/\s+/)
-      .every((word) => botTags.has(word))
+  const botIds = [...botJids].map((jid) => jid.split('@')[0]).join('|')
+  const botTags = new RegExp(
+    `(?<![\\p{L}\\p{N}_@])@(?:${botIds})(?![\\p{L}\\p{N}_])`,
+    'gu',
   )
-    return
 
   return {
     instanceId: config.instanceId,
     groupJid,
     messageId,
     participantJid,
-    text,
+    text: text.replace(botTags, '').trim(),
   }
 }
 

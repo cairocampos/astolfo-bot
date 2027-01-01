@@ -6,19 +6,21 @@ import {
   withNextAstolfoRequest,
 } from '../database/astolfo-requests'
 import { createEvolutionClient, getEvolutionConfig } from '../astolfo/evolution'
-
-const help = [
-  'Oi! Marque o Astolfo e escreva o que você quer pedir. Por exemplo:',
-  '• Consulta de CEP — Qual é o endereço do CEP 01001-000?',
-  '• Resposta de texto — Por que o céu é azul?',
-].join('\n')
+import { createOpenAIIntentClassifier } from '../astolfo/openai'
+import { createRequestResponder } from '../astolfo/requests'
 
 export default defineNitroPlugin((nitroApp) => {
-  const config = getEvolutionConfig(useRuntimeConfig())
+  const runtime = useRuntimeConfig()
+  const config = getEvolutionConfig(runtime)
   if (!config) return
 
   const { instanceId, reactionRetryMs } = config
   const evolution = createEvolutionClient(config)
+  const respond = createRequestResponder(
+    createOpenAIIntentClassifier(runtime),
+    runtime.viaCepBaseUrl,
+    runtime.viaCepRequestTimeoutMs,
+  )
 
   function processNextRequest() {
     return withNextAstolfoRequest(instanceId, async (request, client) => {
@@ -29,13 +31,21 @@ export default defineNitroPlugin((nitroApp) => {
         messageId: request.messageId,
       }
       let result = request.result
+      let toolName = request.toolName
 
       if (request.state === 'pending') {
         result = 'failed'
-        if ((await evolution.react(request, '⏳')) === 'sent') {
-          // Persistir antes do HTTP impede um reenvio se o processo cair durante o envio.
-          await markSending(client, request.id)
-          result = await evolution.sendText(request.groupJid, help)
+        if (
+          request.text !== null &&
+          (await evolution.react(request, '⏳')) === 'sent'
+        ) {
+          const reply = await respond(request.text)
+          toolName = reply.toolName
+          if (reply.text !== null) {
+            // Persistir antes do HTTP impede um reenvio se o processo cair durante o envio.
+            await markSending(client, request.id, toolName)
+            result = await evolution.sendText(request.groupJid, reply.text)
+          }
         }
       } else if (request.state === 'sending') {
         result = 'uncertain'
@@ -43,10 +53,11 @@ export default defineNitroPlugin((nitroApp) => {
 
       if (!result) throw new Error('Resultado ausente no Pedido ao Astolfo')
       if (request.state !== 'reacting') {
-        await recordResult(client, request.id, result)
+        await recordResult(client, request.id, result, toolName)
         console.info('[Astolfo] Pedido processado', {
           ...context,
           durationMs: Date.now() - request.receivedAt.getTime(),
+          ...(toolName && { toolName }),
           result,
         })
       }
@@ -58,6 +69,7 @@ export default defineNitroPlugin((nitroApp) => {
         await retryReaction(client, request.id, reactionRetryMs)
         console.warn('[Astolfo] Reação final pendente', {
           ...context,
+          ...(toolName && { toolName }),
           result,
         })
       }
