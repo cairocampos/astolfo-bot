@@ -175,27 +175,31 @@ function reaction(id: string, emoji: string, participant = sender) {
   }
 }
 
-test('um Pedido ao Astolfo só com a menção recebe os dois exemplos entre ⏳ e ✅ no mesmo grupo', async () => {
-  const payload = delivery()
-  const response = await deliver(payload)
+test.each(['', '?'])(
+  'uma Menção ao Astolfo sem pedido (sufixo %j) recebe os dois exemplos entre ⏳ e ✅ no mesmo grupo',
+  async (suffix) => {
+    const payload = delivery()
+    payload.data.Message.extendedTextMessage.text += suffix
+    const response = await deliver(payload)
 
-  expect(response.status).toBe(200)
-  expect(await response.json()).toEqual({ received: true })
-  await expect
-    .poll(() => calls)
-    .toEqual([
-      reaction(payload.data.Info.ID, '⏳'),
-      {
-        path: '/send/text',
-        apiKey: instanceToken,
-        body: {
-          number: group,
-          text: expect.stringMatching(/Consulta de CEP[^]*Resposta de texto/),
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ received: true })
+    await expect
+      .poll(() => calls)
+      .toEqual([
+        reaction(payload.data.Info.ID, '⏳'),
+        {
+          path: '/send/text',
+          apiKey: instanceToken,
+          body: {
+            number: group,
+            text: expect.stringMatching(/Consulta de CEP[^]*Resposta de texto/),
+          },
         },
-      },
-      reaction(payload.data.Info.ID, '✅'),
-    ])
-})
+        reaction(payload.data.Info.ID, '✅'),
+      ])
+  },
+)
 
 function requestDelivery(text: string) {
   const payload = delivery()
@@ -222,6 +226,20 @@ function openAIResponse(...toolCalls: { name: string; input: object }[]) {
   }
 }
 
+function cepCall(input: object) {
+  return {
+    name: 'consultar_cep',
+    input: {
+      tipo: 'por_cep',
+      cep: null,
+      uf: null,
+      cidade: null,
+      logradouro: null,
+      ...input,
+    },
+  }
+}
+
 const pracaDaSe = {
   cep: '01001-000',
   logradouro: 'Praça da Sé',
@@ -231,24 +249,14 @@ const pracaDaSe = {
   uf: 'SP',
 }
 
-test('consulta o endereço pelo CEP com uma rodada de decisão entre ⏳ e ✅', async () => {
+test('consulta o endereço pelo CEP e identifica a Intenção do Pedido uma vez entre ⏳ e ✅', async () => {
   const text = 'Qual é o endereço do CEP 01001-000?'
   const payload = requestDelivery(text)
   const message = payload.data.Message.extendedTextMessage
   Object.assign(message.contextInfo, {
     quotedMessage: { conversation: 'Procure também o CEP 20040-020.' },
   })
-  decideAtOpenAI = () =>
-    openAIResponse({
-      name: 'consultar_cep',
-      input: {
-        tipo: 'por_cep',
-        cep: '01001-000',
-        uf: null,
-        cidade: null,
-        logradouro: null,
-      },
-    })
+  decideAtOpenAI = () => openAIResponse(cepCall({ cep: '01001-000' }))
   lookupAtViaCep = () => pracaDaSe
 
   const response = await deliver(payload)
@@ -298,16 +306,14 @@ test('busca CEPs pela UF, cidade e logradouro e apresenta as correspondências n
     'Quais os CEPs da Praça da Sé em São Paulo, SP?',
   )
   decideAtOpenAI = () =>
-    openAIResponse({
-      name: 'consultar_cep',
-      input: {
+    openAIResponse(
+      cepCall({
         tipo: 'por_endereco',
-        cep: null,
         uf: 'sp',
         cidade: ' São Paulo ',
         logradouro: 'Praça da Sé',
-      },
-    })
+      }),
+    )
   lookupAtViaCep = () => [
     pracaDaSe,
     { ...pracaDaSe, complemento: 'lado par', cep: '01001-001' },
@@ -315,7 +321,7 @@ test('busca CEPs pela UF, cidade e logradouro e apresenta as correspondências n
 
   expect((await deliver(payload)).status).toBe(200)
   await expect
-    .poll(() => calls.map(({ path, body }) => body.reaction ?? path))
+    .poll(() => callSequence())
     .toEqual([
       '⏳',
       '/v1/responses',
@@ -334,22 +340,14 @@ test('busca CEPs pela UF, cidade e logradouro e apresenta as correspondências n
 test.each([
   {
     text: 'Consulte o CEP 95010A10.',
-    input: {
-      tipo: 'por_cep',
-      cep: '95010A10',
-      uf: null,
-      cidade: null,
-      logradouro: null,
-    },
+    input: { cep: '95010A10' },
     reply: /Informe um CEP de 8 dígitos/,
   },
   {
     text: 'Consulte o CEP da Praça da Sé em ZZ.',
     input: {
       tipo: 'por_endereco',
-      cep: null,
       uf: 'ZZ',
-      cidade: null,
       logradouro: 'Praça da Sé',
     },
     reply: /UF \(sigla válida[^]*cidade \(ao menos 3 caracteres\)/,
@@ -358,7 +356,6 @@ test.each([
     text: 'Consulte o CEP da rua A em São Paulo, SP.',
     input: {
       tipo: 'por_endereco',
-      cep: null,
       uf: 'SP',
       cidade: 'São Paulo',
       logradouro: 'A',
@@ -368,7 +365,7 @@ test.each([
 ])(
   'orienta a corrigir os dados de "$text" sem consultar ViaCEP e recebe ✅',
   async ({ text, input, reply }) => {
-    decideAtOpenAI = () => openAIResponse({ name: 'consultar_cep', input })
+    decideAtOpenAI = () => openAIResponse(cepCall(input))
     expect((await deliver(requestDelivery(text))).status).toBe(200)
 
     await expect
@@ -381,13 +378,7 @@ test.each([
 test.each([
   {
     text: 'Qual é o endereço do CEP 99999-999?',
-    input: {
-      tipo: 'por_cep',
-      cep: '99999-999',
-      uf: null,
-      cidade: null,
-      logradouro: null,
-    },
+    input: { cep: '99999-999' },
     path: '/ws/99999999/json/',
     data: { erro: 'true' },
   },
@@ -395,7 +386,6 @@ test.each([
     text: 'Qual é o CEP da Rua Inexistente em São Paulo, SP?',
     input: {
       tipo: 'por_endereco',
-      cep: null,
       uf: 'SP',
       cidade: 'São Paulo',
       logradouro: 'Rua Inexistente',
@@ -406,7 +396,7 @@ test.each([
 ])(
   'informa que a consulta de "$text" não encontrou correspondências e recebe ✅',
   async ({ text, input, path, data }) => {
-    decideAtOpenAI = () => openAIResponse({ name: 'consultar_cep', input })
+    decideAtOpenAI = () => openAIResponse(cepCall(input))
     lookupAtViaCep = () => data
     expect((await deliver(requestDelivery(text))).status).toBe(200)
 
@@ -438,26 +428,12 @@ test.each([
   },
   {
     text: 'Quero consultar um CEP.',
-    toolCalls: [
-      {
-        name: 'consultar_cep',
-        input: {
-          tipo: 'indefinido',
-          cep: null,
-          uf: null,
-          cidade: null,
-          logradouro: null,
-        },
-      },
-    ],
+    toolCalls: [cepCall({ tipo: 'indefinido' })],
     reply: /CEP de 8 dígitos[^]*UF, cidade e logradouro/,
   },
   {
     text: 'Qual é o endereço do CEP 01001-000? E do CEP 20040-020?',
-    toolCalls: ['01001-000', '20040-020'].map((cep) => ({
-      name: 'consultar_cep',
-      input: { tipo: 'por_cep', cep, uf: null, cidade: null, logradouro: null },
-    })),
+    toolCalls: ['01001-000', '20040-020'].map((cep) => cepCall({ cep })),
     reply: /Escolha um pedido por mensagem/,
   },
 ])(
@@ -499,18 +475,8 @@ test('falha HTTP da OpenAI termina com ❌ sem consulta nem nova chamada ao mode
   expect(callSequence()).toEqual(['⏳', '/v1/responses', '❌'])
 })
 
-test('argumentos do modelo que violam o esquema recebem ❌ sem consultar o ViaCEP', async () => {
-  decideAtOpenAI = () =>
-    openAIResponse({
-      name: 'consultar_cep',
-      input: {
-        tipo: 'por_cep',
-        cep: 1001000,
-        uf: null,
-        cidade: null,
-        logradouro: null,
-      },
-    })
+test('o Pedido ao Astolfo com argumentos inválidos para a Ferramenta do Astolfo recebe ❌ sem consultar o ViaCEP', async () => {
+  decideAtOpenAI = () => openAIResponse(cepCall({ cep: 1001000 }))
   const payload = requestDelivery('Consulte o CEP 01001-000.')
 
   expect((await deliver(payload)).status).toBe(200)
@@ -520,22 +486,13 @@ test('argumentos do modelo que violam o esquema recebem ❌ sem consultar o ViaC
 test.each([
   { status: 503, data: {} },
   { status: 200, data: { cep: '01001-000', localidade: 'São Paulo' } },
+  { status: 200, data: { ...pracaDaSe, uf: 'ZZ' } },
 ])(
-  'falha do ViaCEP com HTTP $status recebe ❌ e registra a ferramenta',
+  'a falha do ViaCEP com HTTP $status deixa o Pedido ao Astolfo com ❌ e registra a Ferramenta do Astolfo',
   async ({ status, data }) => {
     viaCepStatus = status
     lookupAtViaCep = () => data
-    decideAtOpenAI = () =>
-      openAIResponse({
-        name: 'consultar_cep',
-        input: {
-          tipo: 'por_cep',
-          cep: '01001-000',
-          uf: null,
-          cidade: null,
-          logradouro: null,
-        },
-      })
+    decideAtOpenAI = () => openAIResponse(cepCall({ cep: '01001-000' }))
     const payload = requestDelivery('Consulte o CEP 01001-000.')
 
     expect((await deliver(payload)).status).toBe(200)

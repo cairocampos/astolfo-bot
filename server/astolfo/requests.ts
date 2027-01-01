@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { cepDecision, createCepLookup } from './cep'
+import { cepTool, createCepLookup } from './cep'
 
-const guidanceDecision = {
+const guidanceTool = {
   description:
     'Orienta quando há vários pedidos independentes ou quando o pedido está fora do escopo ou não está claro.',
   inputSchema: z.strictObject({
@@ -9,9 +9,9 @@ const guidanceDecision = {
   }),
 }
 
-export const requestDecisions = {
-  consultar_cep: cepDecision,
-  orientar_pedido: guidanceDecision,
+export const intentTools = {
+  consultar_cep: cepTool,
+  orientar_pedido: guidanceTool,
 }
 
 export const intentInstructions = [
@@ -20,7 +20,7 @@ export const intentInstructions = [
   'Para um pedido de CEP incompleto, use consultar_cep e indique a direção quando souber. Para perguntas gerais e outras capacidades ainda indisponíveis, use orientar_pedido com fora_do_escopo. Se não houver um pedido claro, use sem_pedido_claro.',
 ].join('\n')
 
-export type DecideRequest = (text: string) => Promise<
+export type IdentifyRequestIntent = (text: string) => Promise<
   readonly {
     toolName: string
     input: unknown
@@ -41,33 +41,47 @@ const guidance = {
   sem_pedido_claro: help,
 }
 
+interface RequestReply {
+  text: string | null
+  toolName: string | null
+}
+
 export function createRequestResponder(
-  decide: DecideRequest,
+  identifyIntent: IdentifyRequestIntent,
   baseUrl: string,
   timeoutMs: number,
 ) {
   const lookupCep = createCepLookup(baseUrl, timeoutMs)
+  const failed: RequestReply = { text: null, toolName: null }
 
-  return async (
-    text: string,
-  ): Promise<{ text?: string; toolName?: string }> => {
-    // Pedidos pendentes anteriores guardavam a menção em request_text.
-    if (/^(?:@\d+(?:\s+|$))*$/.test(text.trim())) return { text: help }
+  return async (text: string): Promise<RequestReply> => {
+    // Pedidos pendentes do fluxo anterior ainda podem conter a menção numérica.
+    const textWithoutTags = text.replace(
+      /(?<![\p{L}\p{N}_])@\d+(?![\p{L}\p{N}_])/gu,
+      '',
+    )
+    if (!/[\p{L}\p{N}]/u.test(textWithoutTags)) {
+      return { text: help, toolName: null }
+    }
 
-    const calls = await decide(text).catch(() => [])
-    if (calls.length > 1) return { text: guidance.varios_pedidos }
+    const calls = await identifyIntent(text).catch(() => [])
+    if (calls.length > 1) {
+      return { text: guidance.varios_pedidos, toolName: null }
+    }
 
     const [call] = calls
     if (call?.toolName === 'orientar_pedido') {
-      const input = guidanceDecision.inputSchema.safeParse(call.input)
-      return input.success ? { text: guidance[input.data.motivo] } : {}
+      const input = guidanceTool.inputSchema.safeParse(call.input)
+      return input.success
+        ? { text: guidance[input.data.motivo], toolName: null }
+        : failed
     }
-    if (call?.toolName !== 'consultar_cep') return {}
+    if (call?.toolName !== 'consultar_cep') return failed
 
-    const input = cepDecision.inputSchema.safeParse(call.input)
+    const input = cepTool.inputSchema.safeParse(call.input)
     const reply = input.success
-      ? await lookupCep(input.data).catch(() => undefined)
-      : undefined
+      ? await lookupCep(input.data).catch(() => null)
+      : null
     return { text: reply, toolName: call.toolName }
   }
 }

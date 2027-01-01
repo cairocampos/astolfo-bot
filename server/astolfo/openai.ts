@@ -2,22 +2,22 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { generateText, stepCountIs } from 'ai'
 import {
   intentInstructions,
-  requestDecisions,
-  type DecideRequest,
+  intentTools,
+  type IdentifyRequestIntent,
 } from './requests'
 
-export function createOpenAIDecider(
+export function createOpenAIIntentClassifier(
   config: ReturnType<typeof useRuntimeConfig>,
-): DecideRequest {
+): IdentifyRequestIntent {
   const openai = createOpenAI({
     apiKey: config.openaiApiKey,
     baseURL: config.openaiBaseUrl,
   })
   const model = openai.responses(config.openaiIntentModel)
   const tools = Object.fromEntries(
-    Object.entries(requestDecisions).map(([name, decision]) => [
+    Object.entries(intentTools).map(([name, definition]) => [
       name,
-      { ...decision, strict: true },
+      { ...definition, strict: true },
     ]),
   )
 
@@ -36,6 +36,7 @@ export function createOpenAIDecider(
           store: false,
           parallelToolCalls: false,
           reasoningEffort: 'low',
+          reasoningSummary: null,
         },
       },
       system: intentInstructions,

@@ -6,7 +6,7 @@ import {
   withNextAstolfoRequest,
 } from '../database/astolfo-requests'
 import { createEvolutionClient, getEvolutionConfig } from '../astolfo/evolution'
-import { createOpenAIDecider } from '../astolfo/openai'
+import { createOpenAIIntentClassifier } from '../astolfo/openai'
 import { createRequestResponder } from '../astolfo/requests'
 
 export default defineNitroPlugin((nitroApp) => {
@@ -17,7 +17,7 @@ export default defineNitroPlugin((nitroApp) => {
   const { instanceId, reactionRetryMs } = config
   const evolution = createEvolutionClient(config)
   const respond = createRequestResponder(
-    createOpenAIDecider(runtime),
+    createOpenAIIntentClassifier(runtime),
     runtime.viaCepBaseUrl,
     runtime.viaCepRequestTimeoutMs,
   )
@@ -40,8 +40,8 @@ export default defineNitroPlugin((nitroApp) => {
           (await evolution.react(request, '⏳')) === 'sent'
         ) {
           const reply = await respond(request.text)
-          toolName = reply.toolName ?? null
-          if (reply.text) {
+          toolName = reply.toolName
+          if (reply.text !== null) {
             // Persistir antes do HTTP impede um reenvio se o processo cair durante o envio.
             await markSending(client, request.id, toolName)
             result = await evolution.sendText(request.groupJid, reply.text)
