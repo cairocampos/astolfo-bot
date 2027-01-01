@@ -19,6 +19,9 @@ services:
     depends_on:
       database:
         condition: service_healthy
+    networks:
+      - default
+      - webhook
     healthcheck:
       test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:4000/server/ok']
       interval: 5s
@@ -51,6 +54,11 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+networks:
+  webhook:
+    name: astolfo-bot-webhook
+    external: true
 
 volumes:
   evolution_data:
