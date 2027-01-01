@@ -10,7 +10,14 @@ import {
   stopServer,
   useTestContext,
 } from '@nuxt/test-utils/e2e'
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+} from 'vitest'
 import { databasePool } from '../../server/database/pool'
 
 const instanceId = randomUUID()
@@ -31,11 +38,10 @@ type EvolutionOutcome = number | { status: number; error: string } | undefined
 let evolutionStatus: (
   call: ServiceCall,
 ) => EvolutionOutcome | Promise<EvolutionOutcome>
-let openAIStatus: number
-let openAIReplyStatus: number
 let viaCepStatus: number
-let decideAtOpenAI: () => object
-let replyAtOpenAI: () => object
+type OpenAIOutcome = { status: number; body: object }
+let decideAtOpenAI: () => OpenAIOutcome
+let replyAtOpenAI: () => OpenAIOutcome
 let lookupAtViaCep: () => object
 const services = createServer(async (request, response) => {
   const chunks = []
@@ -49,12 +55,9 @@ const services = createServer(async (request, response) => {
   if (call.path === '/v1/responses') {
     const isDecision =
       Array.isArray(call.body.tools) && call.body.tools.length > 0
-    response.writeHead(isDecision ? openAIStatus : openAIReplyStatus, {
-      'Content-Type': 'application/json',
-    })
-    response.end(
-      JSON.stringify((isDecision ? decideAtOpenAI : replyAtOpenAI)()),
-    )
+    const { status, body } = (isDecision ? decideAtOpenAI : replyAtOpenAI)()
+    response.writeHead(status, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify(body))
     return
   }
   if (call.path?.startsWith('/ws/')) {
@@ -123,11 +126,9 @@ beforeAll(async () => {
 beforeEach(async () => {
   calls.length = 0
   evolutionStatus = () => 200
-  openAIStatus = 200
-  openAIReplyStatus = 200
   viaCepStatus = 200
-  decideAtOpenAI = () => ({})
-  replyAtOpenAI = () => ({})
+  decideAtOpenAI = () => ({ status: 200, body: {} })
+  replyAtOpenAI = () => ({ status: 200, body: {} })
   lookupAtViaCep = () => ({})
   clearServerLogs()
   await databasePool.query('select 1')
@@ -221,40 +222,48 @@ function requestDelivery(text: string) {
 
 function openAIResponse(...toolCalls: { name: string; input: object }[]) {
   return {
-    id: 'resp_teste',
-    object: 'response',
-    status: 'completed',
-    created_at: 1_767_225_600,
-    model: 'gpt-6-luna',
-    output: toolCalls.map(({ name, input }, index) => ({
-      id: `fc_${index}`,
-      type: 'function_call',
+    status: 200,
+    body: {
+      id: 'resp_teste',
+      object: 'response',
       status: 'completed',
-      call_id: `call_${index}`,
-      name,
-      arguments: JSON.stringify(input),
-    })),
-    usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+      created_at: 1_767_225_600,
+      model: 'gpt-6-luna',
+      output: toolCalls.map(({ name, input }, index) => ({
+        id: `fc_${index}`,
+        type: 'function_call',
+        status: 'completed',
+        call_id: `call_${index}`,
+        name,
+        arguments: JSON.stringify(input),
+      })),
+      usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+    },
   }
 }
 
 function openAITextResponse(text: string) {
   return {
-    ...openAIResponse(),
-    model: 'gpt-6.1-terra',
-    output: [
-      {
-        id: 'msg_teste',
-        type: 'message',
-        role: 'assistant',
-        status: 'completed',
-        content: [{ type: 'output_text', text, annotations: [] }],
-      },
-    ],
+    status: 200,
+    body: {
+      ...openAIResponse().body,
+      model: 'gpt-6.1-terra',
+      output: [
+        {
+          id: 'msg_teste',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text, annotations: [] }],
+        },
+      ],
+    },
   }
 }
 
-test('responde em português no mesmo grupo usando apenas o Pedido atual, entre ⏳ e ✅', async () => {
+test('responde em português no mesmo grupo usando apenas o Pedido ao Astolfo, entre ⏳ e ✅', async () => {
+  onTestFinished(() => startNuxt())
+  await startNuxt({ NUXT_EVOLUTION_REQUEST_TIMEOUT_MS: '4000' })
   const text = 'Por que o céu é azul?'
   const reply = 'A atmosfera espalha a luz azul do Sol mais que a vermelha.'
   const payload = requestDelivery(text)
@@ -334,20 +343,22 @@ test('responde em português no mesmo grupo usando apenas o Pedido atual, entre 
   expect(JSON.stringify(generation)).not.toMatch(/abacaxi|5511987654321/)
 })
 
-test('uma falha HTTP no modelo de Resposta de texto configurado separadamente encerra o pedido com ❌', async () => {
+test('uma falha HTTP no modelo de Resposta de texto configurado separadamente encerra o Pedido ao Astolfo com ❌', async () => {
   const replyModel = 'modelo-de-resposta-do-piloto'
   await startNuxt({ NUXT_OPENAI_REPLY_MODEL: replyModel })
 
   try {
     decideAtOpenAI = () =>
       openAIResponse({ name: 'responder_texto', input: {} })
-    openAIReplyStatus = 404
     replyAtOpenAI = () => ({
-      error: {
-        message: 'The model does not exist or you do not have access to it.',
-        type: 'invalid_request_error',
-        code: 'model_not_found',
-        param: null,
+      status: 404,
+      body: {
+        error: {
+          message: 'The model does not exist or you do not have access to it.',
+          type: 'invalid_request_error',
+          code: 'model_not_found',
+          param: null,
+        },
       },
     })
     const payload = requestDelivery('Por que o céu é azul?')
@@ -617,13 +628,15 @@ test.each([
 )
 
 test('falha HTTP da OpenAI termina com ❌ sem consulta nem nova chamada ao modelo', async () => {
-  openAIStatus = 429
   decideAtOpenAI = () => ({
-    error: {
-      message: 'Rate limit reached',
-      type: 'rate_limit_exceeded',
-      code: 'rate_limit_exceeded',
-      param: null,
+    status: 429,
+    body: {
+      error: {
+        message: 'Rate limit reached',
+        type: 'rate_limit_exceeded',
+        code: 'rate_limit_exceeded',
+        param: null,
+      },
     },
   })
   const payload = requestDelivery('Consulte o CEP 01001-000.')

@@ -10,8 +10,7 @@ const guidanceTool = {
 }
 
 const textReplyTool = {
-  description:
-    'Responde a uma pergunta geral ou a um pedido de conteúdo em texto usando a mensagem atual.',
+  description: 'Responde a perguntas gerais usando a mensagem atual.',
   inputSchema: z.strictObject({}),
 }
 
@@ -24,7 +23,7 @@ export const intentTools = {
 export const intentInstructions = [
   'Identifique a Intenção do Pedido ao Astolfo usando somente a mensagem atual. Retorne uma chamada de ferramenta com os dados da mensagem, sem inventar valores.',
   'Para vários pedidos independentes, use orientar_pedido com varios_pedidos, mesmo se um deles estiver fora do escopo. Buscar vários CEPs para um único logradouro é um só pedido.',
-  'Para um pedido de CEP incompleto, use consultar_cep e indique a direção quando souber. Para perguntas gerais e pedidos que podem ser atendidos com texto, use responder_texto sem argumentos.',
+  'Para um pedido de CEP incompleto, use consultar_cep e indique a direção quando souber. Para perguntas gerais e pedidos de explicação, use responder_texto sem argumentos.',
   'Para capacidades indisponíveis, como criar figurinhas ou enviar imagens, use orientar_pedido com fora_do_escopo. Se não houver um pedido claro, use sem_pedido_claro.',
 ].join('\n')
 
@@ -64,6 +63,14 @@ export function createRequestResponder(
 ) {
   const lookupCep = createCepLookup(baseUrl, timeoutMs)
   const failed: RequestReply = { text: null, toolName: null }
+  const executeTool = {
+    consultar_cep: async (input: unknown) =>
+      lookupCep(cepTool.inputSchema.parse(input)),
+    responder_texto: async (input: unknown, text: string) => {
+      textReplyTool.inputSchema.parse(input)
+      return generateTextReply(text)
+    },
+  }
 
   return async (text: string): Promise<RequestReply> => {
     // Pedidos pendentes do fluxo anterior ainda podem conter a menção numérica.
@@ -87,19 +94,16 @@ export function createRequestResponder(
         ? { text: guidance[input.data.motivo], toolName: null }
         : failed
     }
-    if (call?.toolName === 'responder_texto') {
-      const input = textReplyTool.inputSchema.safeParse(call.input)
-      const reply = input.success
-        ? await generateTextReply(text).catch(() => null)
-        : null
-      return { text: reply, toolName: call.toolName }
+    if (
+      call?.toolName !== 'consultar_cep' &&
+      call?.toolName !== 'responder_texto'
+    ) {
+      return failed
     }
-    if (call?.toolName !== 'consultar_cep') return failed
 
-    const input = cepTool.inputSchema.safeParse(call.input)
-    const reply = input.success
-      ? await lookupCep(input.data).catch(() => null)
-      : null
+    const reply = await executeTool[call.toolName](call.input, text).catch(
+      () => null,
+    )
     return { text: reply, toolName: call.toolName }
   }
 }
