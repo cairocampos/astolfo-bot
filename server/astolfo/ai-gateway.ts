@@ -6,6 +6,14 @@ import {
   type IdentifyRequestIntent,
 } from './requests'
 
+function getProviderOptions(modelId: string, parallelToolCalls?: boolean) {
+  const provider = modelId === 'openai/gpt-5-nano' ? 'azure' : 'openai'
+  return {
+    gateway: { only: [provider] },
+    [provider]: { store: false, parallelToolCalls },
+  }
+}
+
 export function createGatewayModels(
   config: ReturnType<typeof useRuntimeConfig>,
 ) {
@@ -20,10 +28,6 @@ export function createGatewayModels(
       { ...definition, strict: true },
     ]),
   )
-  const providerOptions = {
-    gateway: { only: ['openai'] },
-    openai: { store: false },
-  }
 
   function requestOptions() {
     return {
@@ -40,10 +44,7 @@ export function createGatewayModels(
       tools,
       toolChoice: 'required',
       stopWhen: stepCountIs(1),
-      providerOptions: {
-        ...providerOptions,
-        openai: { ...providerOptions.openai, parallelToolCalls: false },
-      },
+      providerOptions: getProviderOptions(intentModel.modelId, false),
       system: intentInstructions,
       prompt: text,
     })
@@ -54,7 +55,7 @@ export function createGatewayModels(
     const { text, finishReason } = await generateText({
       ...requestOptions(),
       model: replyModel,
-      providerOptions,
+      providerOptions: getProviderOptions(replyModel.modelId),
       system:
         'Você é o Astolfo. Responda em português do Brasil usando somente o pedido atual como contexto da conversa. Seja direto e, se faltar contexto para responder, peça esclarecimentos.',
       prompt: requestText,
